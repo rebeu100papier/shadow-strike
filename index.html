@@ -10,7 +10,7 @@
 <title>SHADOW STRIKE</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
-{ "imports": { "three": "/vendor/three.module.js" } }
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
 </script>
 </head>
 <body>
@@ -58,7 +58,7 @@
     <p class="mut">Unité d'intervention tactique — prototype jouable : armes, ennemis et 3 missions</p>
     <label class="field">Pseudo <input id="in-name" maxlength="16" value="Opérateur" autocomplete="off"></label>
     <button class="btn primary big" data-action="start">COMMENCER</button>
-    <p class="hint">Version 0.6 · PC : WASD + souris (clic gauche : tirer, clic droit : viser) · iPad : joystick et boutons tactiles</p>
+    <p class="hint">Version 0.6 · HTML solo · PC : WASD + souris (clic gauche : tirer, clic droit : viser) · iPad : joystick et boutons tactiles</p>
   </div>
 </section>
 
@@ -68,7 +68,6 @@
     <h2 class="logo small">SHADOW<span>STRIKE</span></h2>
     <div id="profile-card" class="profile"></div>
     <button class="btn primary" data-action="goto" data-target="missions">JOUER EN SOLO</button>
-    <button class="btn primary" data-action="goto" data-target="mp">MULTIJOUEUR</button>
     <button class="btn" data-action="goto" data-target="custom">PERSONNALISATION</button>
     <button class="btn" data-action="goto" data-target="inventory">ARMURERIE</button>
     <button class="btn" data-action="goto" data-target="profile">PROFIL</button>
