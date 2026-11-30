@@ -1,0 +1,8 @@
+{
+  "name": "shadow-strike",
+  "version": "0.6.0",
+  "description": "SHADOW STRIKE - jeu tactique 3D coopératif dans le navigateur",
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

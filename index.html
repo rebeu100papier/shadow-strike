@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0f0d">
+<title>SHADOW STRIKE</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- HUD de mission -->
+<div id="hud" class="hidden">
+  <div id="hud-objectives"><h4>OBJECTIFS</h4><ul id="obj-list"></ul></div>
+  <div id="hud-top-right">
+    <div id="hud-timer">00:00</div>
+    <canvas id="minimap" width="144" height="168"></canvas>
+  </div>
+  <div id="hud-team">
+    <div id="team-rows"></div>
+    <div id="hud-rescued">CIVILS SECOURUS 0 / 0</div>
+  </div>
+  <div id="crosshair"></div>
+  <div id="hitmark"></div>
+  <div id="vignette"></div>
+  <div id="hud-weapon">
+    <div id="wp-slots"></div>
+    <div id="wp-name">—</div>
+    <div id="wp-ammo">0 / 0</div>
+    <div id="wp-state"></div>
+  </div>
+  <div id="hud-health"><span>VITALITÉ</span><div class="hbar"><i id="hp-fill"></i></div></div>
+  <div id="prompt"></div>
+  <div id="subtitles"></div>
+  <div id="notifs"></div>
+  <div id="radio-ind"></div>
+  <div id="lock-hint" class="hidden">Cliquez pour contrôler le personnage</div>
+  <div id="net-warn" class="hidden"></div>
+  <div id="chat-feed"></div>
+  <button id="chat-btn" class="hidden" data-action="chat-open">💬</button>
+  <form id="chat-box" class="hidden" autocomplete="off"><input id="chat-in" maxlength="200" placeholder="Message à l'équipe…" autocomplete="off"><button class="btn small" type="submit">OK</button></form>
+</div>
+
+<!-- Commandes tactiles -->
+<div id="touch-root" class="hidden"></div>
+
+<!-- Écran de démarrage -->
+<section id="screen-start" class="screen">
+  <div class="panel center">
+    <h1 class="logo">SHADOW<span>STRIKE</span></h1>
+    <p class="mut">Unité d'intervention tactique — prototype jouable : armes, ennemis et 3 missions</p>
+    <label class="field">Pseudo <input id="in-name" maxlength="16" value="Opérateur" autocomplete="off"></label>
+    <button class="btn primary big" data-action="start">COMMENCER</button>
+    <p class="hint">Version 0.6 · PC : WASD + souris (clic gauche : tirer, clic droit : viser) · iPad : joystick et boutons tactiles</p>
+  </div>
+</section>
+
+<!-- Menu principal -->
+<section id="screen-main" class="screen hidden">
+  <div class="panel menu-panel">
+    <h2 class="logo small">SHADOW<span>STRIKE</span></h2>
+    <div id="profile-card" class="profile"></div>
+    <button class="btn primary" data-action="goto" data-target="missions">JOUER EN SOLO</button>
+    <button class="btn primary" data-action="goto" data-target="mp">MULTIJOUEUR</button>
+    <button class="btn" data-action="goto" data-target="custom">PERSONNALISATION</button>
+    <button class="btn" data-action="goto" data-target="inventory">ARMURERIE</button>
+    <button class="btn" data-action="goto" data-target="profile">PROFIL</button>
+    <button class="btn" data-action="goto" data-target="settings">PARAMÈTRES</button>
+  </div>
+</section>
+
+<!-- Sélection de mission -->
+<section id="screen-missions" class="screen hidden">
+  <div class="panel wide">
+    <h2>SÉLECTION DE MISSION</h2>
+    <div class="mission-grid">
+      <div id="mission-list"></div>
+      <div id="mission-brief"></div>
+    </div>
+    <h3>DIFFICULTÉ</h3>
+    <div id="diff-buttons" class="seg"></div>
+    <h3>TACTIQUE</h3>
+    <div id="tactic-buttons" class="seg"></div>
+    <p id="tactic-desc" class="mut"></p>
+    <div class="row">
+      <button class="btn" data-action="goto" data-target="main">RETOUR</button>
+      <button class="btn primary" data-action="launch">LANCER LA MISSION</button>
+    </div>
+  </div>
+</section>
+
+
+<!-- Multijoueur : accueil -->
+<section id="screen-mp" class="screen hidden">
+  <div class="panel wide">
+    <h2>MULTIJOUEUR</h2>
+    <p id="mp-status" class="mut">Connexion…</p>
+    <div class="grid2">
+      <div>
+        <h3>CRÉER UN SALON</h3>
+        <button class="btn primary" data-action="goto" data-target="create">CRÉER UN SALON</button>
+        <h3>REJOINDRE AVEC UN CODE</h3>
+        <div class="inline"><input id="mp-code" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters"><button class="btn small" data-action="mp-join-code">REJOINDRE</button></div>
+      </div>
+      <div>
+        <h3>SALONS PUBLICS</h3>
+        <div id="room-list" class="list"></div>
+        <button class="btn small" data-action="mp-refresh">ACTUALISER</button>
+      </div>
+    </div>
+    <p id="mp-msg" class="errline"></p>
+    <div class="row"><button class="btn" data-action="goto" data-target="main">RETOUR</button></div>
+  </div>
+</section>
+
+<!-- Multijoueur : création -->
+<section id="screen-create" class="screen hidden">
+  <div class="panel">
+    <h2>NOUVEAU SALON</h2>
+    <label class="field">Nom <input id="cr-name" maxlength="24" placeholder="Mon salon" autocomplete="off"></label>
+    <label class="field">Mission <select id="cr-mission"></select></label>
+    <label class="field">Difficulté <select id="cr-diff"></select></label>
+    <label class="field check"><input type="checkbox" id="cr-private"> Salon privé (invisible dans la liste, accès par code ou lien)</label>
+    <div class="row">
+      <button class="btn" data-action="goto" data-target="mp">RETOUR</button>
+      <button class="btn primary" data-action="mp-create">CRÉER</button>
+    </div>
+  </div>
+</section>
+
+<!-- Multijoueur : salon d'équipe -->
+<section id="screen-lobby" class="screen hidden">
+  <div class="panel wide">
+    <h2 id="lobby-title">SALON</h2>
+    <div class="invite">
+      <span>Code : <b id="lobby-code">-----</b></span>
+      <button class="btn small" data-action="mp-copy">COPIER LE LIEN D'INVITATION</button>
+      <span id="lobby-copied" class="mut"></span>
+    </div>
+    <div class="grid2">
+      <div>
+        <h3>ÉQUIPE <span id="lobby-count"></span></h3>
+        <div id="lobby-members" class="list"></div>
+        <h3>TACTIQUE (vote de l'équipe)</h3>
+        <div id="lobby-tactic"></div>
+        <h3>MISSION</h3>
+        <div id="lobby-cfg"></div>
+      </div>
+      <div>
+        <h3>DISCUSSION</h3>
+        <div id="lobby-chat" class="chatlog"></div>
+        <form id="lobby-chat-form" class="inline" autocomplete="off"><input id="lobby-chat-in" maxlength="200" placeholder="Écrire un message…" autocomplete="off"><button class="btn small" type="submit">ENVOYER</button></form>
+      </div>
+    </div>
+    <p id="lobby-msg" class="errline"></p>
+    <div class="row">
+      <button class="btn danger" data-action="mp-leave">QUITTER LE SALON</button>
+      <span id="lobby-actions"></span>
+    </div>
+  </div>
+</section>
+
+<!-- Personnalisation -->
+<section id="screen-custom" class="screen hidden">
+  <div class="panel">
+    <h2>PERSONNALISATION</h2>
+    <p class="mut">Les couleurs sont visibles par les autres joueurs (et sauvegardées sur le serveur).</p>
+    <div id="custom-body"></div>
+    <div class="row"><button class="btn primary" data-action="goto" data-target="main">VALIDER</button></div>
+  </div>
+</section>
+
+<!-- Inventaire -->
+<section id="screen-inventory" class="screen hidden">
+  <div class="panel wide">
+    <h2>ARMURERIE</h2>
+    <p class="mut">Choisissez vos accessoires : ils s'appliquent à toutes vos missions (solo et équipe).</p>
+    <div class="armory">
+      <div id="arm-list" class="list"></div>
+      <div><canvas id="arm-canvas" width="480" height="260"></canvas><div id="arm-stats"></div></div>
+      <div id="arm-opts"></div>
+    </div>
+    <div class="row"><button class="btn primary" data-action="goto" data-target="main">RETOUR</button></div>
+  </div>
+</section>
+
+<!-- Profil -->
+<section id="screen-profile" class="screen hidden">
+  <div class="panel wide">
+    <h2>PROFIL</h2>
+    <div id="profile-body"></div>
+    <h3>CODE DE RÉCUPÉRATION</h3>
+    <p class="mut">Ce code identifie votre profil sur le serveur. Gardez-le pour retrouver votre progression sur un autre appareil (ne le partagez pas).</p>
+    <div class="inline"><input id="token-show" readonly><button class="btn small" data-action="token-copy">COPIER</button></div>
+    <div class="inline" style="margin-top:8px"><input id="token-in" placeholder="Coller un code pour récupérer un profil" autocomplete="off"><button class="btn small" data-action="token-import">IMPORTER</button></div>
+    <p id="token-msg" class="errline"></p>
+    <div class="row"><button class="btn primary" data-action="goto" data-target="main">RETOUR</button></div>
+  </div>
+</section>
+
+<!-- Briefing avec le commandant -->
+<section id="screen-briefing" class="screen hidden">
+  <div id="brief-top"><b id="brief-title"></b><span id="brief-sub"></span></div>
+  <div id="brief-box">
+    <svg id="brief-face" viewBox="0 0 100 100" aria-hidden="true">
+      <rect width="100" height="100" fill="#16201b"/>
+      <path d="M12 100 L18 74 Q50 62 82 74 L88 100Z" fill="#26364a"/><rect x="42" y="66" width="16" height="12" fill="#c79a74"/>
+      <ellipse cx="50" cy="46" rx="21" ry="25" fill="#d2a47c"/>
+      <path d="M27 40 Q28 14 50 13 Q72 14 73 40 Q60 30 50 31 Q40 30 27 40Z" fill="#1b2a3d"/><rect x="25" y="36" width="50" height="6" rx="2" fill="#10192a"/>
+      <rect x="38" y="46" width="8" height="3" fill="#2a1d14"/><rect x="54" y="46" width="8" height="3" fill="#2a1d14"/>
+      <path d="M42 62 Q50 66 58 62" stroke="#7a4a3a" stroke-width="2.4" fill="none"/>
+      <path d="M71 50 Q80 52 76 68" stroke="#0c0c0c" stroke-width="2.4" fill="none"/><circle cx="76" cy="69" r="3" fill="#0c0c0c"/>
+      <path d="M36 70 L50 80 L64 70" stroke="#d9c26a" stroke-width="2" fill="none"/>
+    </svg>
+    <div class="bbody">
+      <div id="brief-name">COMMANDANT VASSEUR <small>· Centre de commandement · radio</small></div>
+      <p id="brief-text"></p>
+      <div class="row"><span id="brief-dots"></span><button class="btn small" data-action="brief-skip">PASSER</button><button class="btn primary" data-action="brief-next">SUIVANT ▶</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- Paramètres -->
+<section id="screen-settings" class="screen hidden">
+  <div class="panel wide">
+    <h2>PARAMÈTRES</h2>
+    <div class="grid2">
+      <div>
+        <h3>GRAPHISMES</h3>
+        <label class="field">Qualité
+          <select id="set-quality"><option value="low">Bas</option><option value="medium">Moyen</option><option value="high">Élevé</option></select>
+        </label>
+        <label class="field">Limite d'images / s
+          <select id="set-fps"><option value="0">Aucune (60)</option><option value="30">30 FPS (économie batterie)</option></select>
+        </label>
+        <label class="field check"><input type="checkbox" id="set-adaptive"> Résolution adaptative</label>
+        <label class="field">Luminosité <input type="range" id="set-brightness" min="0.5" max="1.8" step="0.05"></label>
+        <label class="field">Champ de vision <input type="range" id="set-fov" min="60" max="100" step="1"></label>
+        <h3>AUDIO</h3>
+        <label class="field">Volume général <input type="range" id="set-volume" min="0" max="1" step="0.05"></label>
+        <h3>COMMANDES TACTILES</h3>
+        <label class="field">Affichage
+          <select id="set-touch"><option value="auto">Automatique</option><option value="on">Toujours</option><option value="off">Jamais</option></select>
+        </label>
+        <button class="btn small" data-action="edit-touch">Personnaliser la disposition</button>
+      </div>
+      <div>
+        <h3>COMMANDES CLAVIER / SOURIS</h3>
+        <label class="field">Sensibilité souris <input type="range" id="set-sens" min="0.1" max="3" step="0.05"></label>
+        <label class="field">Sensibilité tactile (iPad) <input type="range" id="set-senst" min="0.1" max="3" step="0.05"></label>
+        <div id="bind-list"></div>
+        <button class="btn small" data-action="reset-binds">Réinitialiser les touches</button>
+        <p class="hint">Souris : clic gauche = tirer, clic droit = viser, molette = changer d'arme.</p>
+      </div>
+    </div>
+    <div class="row"><button class="btn primary" data-action="settings-back">RETOUR</button></div>
+  </div>
+</section>
+
+<!-- Pause -->
+<section id="screen-pause" class="screen hidden">
+  <div class="panel menu-panel">
+    <h2>PAUSE</h2>
+    <button class="btn primary" data-action="resume">REPRENDRE</button>
+    <button class="btn" data-action="goto" data-target="settings">PARAMÈTRES</button>
+    <button class="btn danger" data-action="quit">QUITTER LA MISSION</button>
+  </div>
+</section>
+
+<!-- Chargement -->
+<section id="screen-loading" class="screen hidden">
+  <div class="panel center">
+    <div class="spinner"></div>
+    <p id="loading-text">Chargement…</p>
+  </div>
+</section>
+
+<!-- Résultats -->
+<section id="screen-results" class="screen hidden results-screen">
+  <div class="panel wide" id="results-panel"></div>
+</section>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
