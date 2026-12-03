@@ -5,7 +5,8 @@ import { worldRay } from './combat.js';
 export const LOOKS = [
   { uniform: 0x4a2f2a, pants: 0x1e1f24, skin: 0xd2a47c, hair: 0x222222, vest: 0x1a1a1a, helmet: true, helmetColor: 0x2a1f1f },
   { uniform: 0x2f3a2a, pants: 0x25241f, skin: 0xc08a64, hair: 0x111111, vest: 0x2a2a1a, helmet: true, helmetColor: 0x1a2a1a },
-  { uniform: 0x3a2a4a, pants: 0x1f1f26, skin: 0x8d5a3c, hair: 0x0a0a0a, vest: 0x1d1d22, helmet: true, helmetColor: 0x30263a }
+  { uniform: 0x3a2a4a, pants: 0x1f1f26, skin: 0x8d5a3c, hair: 0x0a0a0a, vest: 0x1d1d22, helmet: true, helmetColor: 0x30263a },
+  { uniform: 0x1f3f8f, pants: 0x141c33, skin: 0xd2a47c, hair: 0x222222, vest: 0x0f1c3d, helmet: true, helmetColor: 0x13234d }
 ];
 const PREF_RANGE = { pistol: 7, smg: 6, rifle: 10, shotgun: 4 };
 
@@ -200,7 +201,7 @@ export class Enemy extends NPC {
           }
           this.aimT += dt;
           if (this.aimT > this.diff.react * 0.5 && this.fireCd <= 0) this.fire(ctx);
-          if (this.sayCd <= 0) { this.sayCd = 8 + Math.random() * 6; ctx.shout(this, ['Police ? Restez où vous êtes !', 'Il est là !', 'Il est armé, tirez !'][Math.floor(Math.random() * 3)]); }
+          if (this.sayCd <= 0) { this.sayCd = 8 + Math.random() * 6; ctx.shout(this, (this.def.variant === 3 ? ['POLICE ! Rendez-vous !', 'Lâchez votre arme !', 'Suspect en vue !'] : ['Police ? Restez où vous êtes !', 'Il est là !', 'Il est armé, tirez !'])[Math.floor(Math.random() * 3)]); }
         } else {
           this.aimT = 0;
           this.loseT += dt;

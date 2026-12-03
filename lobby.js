@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 
 export const MAX_PLAYERS = 5;
 const GRACE_MS = 45000;
-const MISSIONS = ['house', 'bank', 'warehouse', 'hotel', 'mall'];
+const MISSIONS = ['house', 'bank', 'warehouse', 'hotel', 'mall', 'heist'];
 const DIFFS = ['easy', 'normal', 'hard'];
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 

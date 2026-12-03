@@ -10,6 +10,7 @@ export const ACTIONS = [
   { id: 'kick', label: 'Enfoncer une porte (coup de pied)', def: 'KeyF' },
   { id: 'reload', label: 'Recharger', def: 'KeyR' },
   { id: 'radio', label: 'Radio', def: 'KeyT' },
+  { id: 'shout', label: 'Sommation / crier', def: 'KeyG' },
   { id: 'view', label: 'Vue 1re / 3e personne', def: 'KeyV' },
   { id: 'nextweapon', label: 'Arme suivante', def: 'KeyQ' },
   { id: 'w1', label: 'Arme 1 (pistolet)', def: 'Digit1' },

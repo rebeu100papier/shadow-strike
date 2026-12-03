@@ -177,3 +177,28 @@ input,textarea{-webkit-user-select:text;user-select:text;touch-action:auto}
 #chat-box{position:absolute;left:14px;right:14px;bottom:14px;display:flex;gap:8px;pointer-events:auto;z-index:30}
 #net-warn{position:absolute;left:50%;top:7%;transform:translateX(-50%);background:rgba(120,30,20,.85);padding:6px 14px;font-weight:700}
 .tc-btn.chat{font-size:22px}
+
+/* --- v0.7 : interface tactile --- */
+.tc-btn{width:60px;height:60px;font-size:11px;letter-spacing:.04em;background:rgba(10,14,12,.38);border:1.5px solid rgba(255,255,255,.32)}
+.tc-btn.big{width:92px;height:92px;font-size:17px;background:rgba(217,164,65,.3)}
+.tc-joy{width:132px;height:132px;background:rgba(255,255,255,.05);border-width:1.5px}
+.tc-knob{width:56px;height:56px}
+body.touch #hud{font-size:12px;padding:0}
+body.touch #hud-objectives{left:max(8px,env(safe-area-inset-left));top:8px;max-width:230px;padding:5px 8px;background:rgba(8,12,10,.42)}
+body.touch #hud-objectives h4{display:none}
+body.touch #obj-list{font-size:11px}
+body.touch #obj-list li{margin:1px 0}
+body.touch #hud-top-right{right:8px;top:8px}
+body.touch #hud-timer{font-size:15px}
+body.touch #minimap{width:100px;height:117px;opacity:.85}
+body.touch #hud-team{left:8px;top:122px;bottom:auto;padding:4px 8px;font-size:11px;background:rgba(8,12,10,.35)}
+body.touch #hud-weapon{right:auto;left:50%;transform:translateX(-50%);bottom:30px;min-width:0;padding:3px 12px;text-align:center;background:rgba(8,12,10,.4)}
+body.touch #wp-slots,body.touch #wp-name{display:none}
+body.touch #wp-ammo{font-size:20px}
+body.touch #hud-health{bottom:6px;width:180px}
+body.touch #hud-health span{display:none}
+body.touch #prompt{bottom:30%;font-size:12px;max-width:50%;text-align:center}
+body.touch #subtitles{bottom:auto;top:64%;font-size:13px;max-width:44%}
+body.touch #notifs{top:12%;font-size:12px;max-width:50%}
+body.touch #chat-btn{top:200px;left:8px}
+@media (max-height:500px){body.touch #minimap{width:76px;height:89px}.tc-btn{width:50px;height:50px;font-size:10px}.tc-btn.big{width:74px;height:74px}}

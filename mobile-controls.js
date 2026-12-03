@@ -1,23 +1,24 @@
-const KEY = 'shadowstrike.touchlayout.v1';
+const KEY = 'shadowstrike.touchlayout.v2';
 const DEFAULT_POS = {
-  joy: { x: 0.13, y: 0.72 }, interact: { x: 0.9, y: 0.58 }, jump: { x: 0.93, y: 0.78 },
-  crouch: { x: 0.82, y: 0.86 }, run: { x: 0.29, y: 0.5 }, radio: { x: 0.93, y: 0.38 },
-  view: { x: 0.5, y: 0.08 }, pause: { x: 0.96, y: 0.08 },
-  fire: { x: 0.79, y: 0.72 }, aim: { x: 0.69, y: 0.88 }, reload: { x: 0.84, y: 0.44 }, weapon: { x: 0.78, y: 0.12 }, kick: { x: 0.9, y: 0.46 }
+  joy: { x: 0.12, y: 0.75 }, fire: { x: 0.88, y: 0.7 }, aim: { x: 0.95, y: 0.52 }, reload: { x: 0.77, y: 0.82 },
+  jump: { x: 0.95, y: 0.87 }, crouch: { x: 0.86, y: 0.9 }, interact: { x: 0.76, y: 0.62 }, kick: { x: 0.84, y: 0.48 },
+  weapon: { x: 0.68, y: 0.9 }, run: { x: 0.23, y: 0.58 }, shout: { x: 0.12, y: 0.47 }, radio: { x: 0.05, y: 0.52 },
+  view: { x: 0.43, y: 0.06 }, pause: { x: 0.57, y: 0.06 }
 };
 const BUTTONS = [
-  { id: 'interact', label: 'E', title: 'Interagir' },
-  { id: 'jump', label: '⤒', title: 'Saut' },
-  { id: 'crouch', label: '⤓', title: 'Accroupi' },
-  { id: 'run', label: '»', title: 'Course' },
-  { id: 'radio', label: '📻', title: 'Radio' },
-  { id: 'view', label: '👁', title: 'Vue' },
-  { id: 'pause', label: '⏸', title: 'Pause' },
-  { id: 'fire', label: '✹', title: 'Tirer', big: true },
-  { id: 'aim', label: '◎', title: 'Viser' },
-  { id: 'reload', label: '↻', title: 'Recharger' },
-  { id: 'weapon', label: '⇄', title: 'Changer d\'arme' },
-  { id: 'kick', label: '🦶', title: 'Coup de pied' }
+  { id: 'interact', label: 'AGIR', title: 'Interagir' },
+  { id: 'jump', label: 'SAUT', title: 'Saut' },
+  { id: 'crouch', label: 'BAS', title: 'Accroupi' },
+  { id: 'run', label: 'COURIR', title: 'Course' },
+  { id: 'radio', label: 'RADIO', title: 'Radio' },
+  { id: 'shout', label: 'CRIER', title: 'Sommation' },
+  { id: 'view', label: 'VUE', title: 'Vue' },
+  { id: 'pause', label: 'PAUSE', title: 'Pause' },
+  { id: 'fire', label: 'TIR', title: 'Tirer', big: true },
+  { id: 'aim', label: 'VISER', title: 'Viser' },
+  { id: 'reload', label: 'RECH.', title: 'Recharger' },
+  { id: 'weapon', label: 'ARME', title: 'Changer d\'arme' },
+  { id: 'kick', label: 'PIED', title: 'Coup de pied' }
 ];
 
 export class MobileControls {
@@ -192,6 +193,7 @@ export class MobileControls {
 
   setVisible(v) {
     this.root.classList.toggle('hidden', !v);
+    if (v) document.body.classList.add('touch');
     if (!v) this.reset();
   }
 

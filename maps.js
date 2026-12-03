@@ -184,7 +184,12 @@ export class World {
       medkit: ['SOINS', '#9dffb0', 'Prendre la trousse de soins'],
       ammo: ['MUNITIONS', '#ffd27a', 'Prendre les munitions'],
       breaker: ['DISJONCTEUR', '#8fc8ff', 'Couper le courant'],
-      lure: ['RADIO', '#ffb0b0', 'Allumer la radio (distraction)']
+      lure: ['RADIO', '#ffb0b0', 'Allumer la radio (distraction)'],
+      cash: ['ARGENT', '#9dffb0', 'Prendre le sac (30 000 $)'],
+      till: ['CAISSE', '#9dffb0', 'Vider la caisse (15 000 $)'],
+      cams: ['CAMÉRAS', '#8fc8ff', 'Pirater les caméras'],
+      phone: ['TÉLÉPHONE', '#ffe08a', 'Négocier : libérer un otage (+75 s)'],
+      mega: ['MÉGAPHONE', '#ffe08a', 'Négocier : bluffer (+30 s)']
     }[p.kind];
     if (p.kind === 'intel') { b(0.42, 0.14, 0.3, 0, 0.07, 0, 0x6b4a2e); b(0.44, 0.03, 0.12, 0, 0.15, 0, 0xe8c25a); b(0.06, 0.05, 0.04, 0, 0.12, 0.17, 0x222222); }
     else if (p.kind === 'medkit') { b(0.4, 0.24, 0.26, 0, 0.12, 0, 0xeeeeee); b(0.28, 0.06, 0.06, 0, 0.12, 0.14, 0xd9342b); b(0.06, 0.2, 0.06, 0, 0.12, 0.14, 0xd9342b); }

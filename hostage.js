@@ -100,7 +100,7 @@ export class Hostage extends NPC {
       }
 
       case 'hold':
-        this.char.setPose('idle');
+        this.char.setPose(this.captive ? 'cower' : 'idle');
         if (sameFloor && dp < 4) this.faceToward(p.pos.x, p.pos.z, dt, 3);
         break;
 
