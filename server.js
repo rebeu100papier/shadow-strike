@@ -146,8 +146,8 @@ function handlePost(req, res, cid) {
 const server = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400).end(); return; }
-  const p = decodeURIComponent(url.pathname);
-
+let p;
+try { p = decodeURIComponent(url.pathname); } catch { res.writeHead(400).end(); return; }
   if (p === '/sse' && req.method === 'GET') {
     const cid = url.searchParams.get('cid') || '';
     if (!/^[A-Za-z0-9_-]{10,64}$/.test(cid)) { res.writeHead(400).end(); return; }
