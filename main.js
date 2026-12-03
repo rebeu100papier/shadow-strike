@@ -7,6 +7,7 @@ import { Controls } from './controls.js';
 import { MobileControls } from './mobile-controls.js';
 import { UI } from './interface.js';
 import { MAPS } from './maps.js';
+import { decorate } from './decor.js';
 import { Player } from './player.js';
 import { Hostage } from './hostage.js';
 import { Enemy } from './enemy.js';
@@ -115,9 +116,10 @@ const TAC = () => TACTICS[mission ? mission.tactic : selTactic];
 const isTouch = () => settings.touch === 'on' || (settings.touch === 'auto' && matchMedia('(pointer: coarse)').matches);
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
 
-function buildWorld(mapId) {
+function buildWorld(mapId, heist = false) {
   if (world) { scene.remove(world.group); world.dispose(); }
   world = MAPS[mapId]();
+  decorate(world, mapId, heist);
   scene.add(world.group);
   scene.background.set(world.sky.bg);
   scene.fog.color.set(world.sky.fog);
@@ -207,7 +209,7 @@ async function launch(info = null) {
   await nextFrame(); await nextFrame();
   if (info) { selMission = info.mission; selDiff = info.difficulty; selTactic = TACTICS[info.tactic] ? info.tactic : 'stealth'; }
   const def = MISSIONS.find(m => m.id === selMission);
-  buildWorld(def.map);
+  buildWorld(def.map, !!def.heist);
   if (def.heist) setupHeist(world);
   nav = new Nav(world);
   const slot = info ? Math.max(0, info.members.findIndex(m => m.pid === net.pid)) : 0;
