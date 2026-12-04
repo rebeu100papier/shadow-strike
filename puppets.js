@@ -129,7 +129,7 @@ export class RemotePlayer extends Puppet {
     this.char.group.add(this.tag);
     this.isRemote = true;
   }
-  get level() { return this.pos.y > 2.5 ? 1 : 0; }
+  get level() { return this.world.levelOf(this.pos.y); }
   forward() { return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) }; }
   // s = { x, y, z, a (yaw), p (pitch), c (accroupi 0..1), v (vitesse), w (arme), h (vie), d (à terre), q (vise) }
   apply(s) {

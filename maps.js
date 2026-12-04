@@ -169,7 +169,7 @@ export class World {
         this.addBox(A.x - 0.2, A.x + 0.2, A.y + 1.3, A.y + 1.36, A.z - 0.2, A.z + 0.2, rope, col);
       }
     }
-    const lab = labelSprite({ climb: 'ESCALADE', zip: 'TYROLIENNE', rappel: 'RAPPEL' }[t.kind], '#ffd27a');
+    const lab = labelSprite({ climb: 'ESCALADE', zip: 'TYROLIENNE', rappel: 'RAPPEL', cable: 'CÂBLE' }[t.kind], '#ffd27a');
     lab.scale.set(2.6, 0.65, 1);
     lab.position.set(t.a.x, t.a.y + 2.2, t.a.z);
     this.group.add(lab);

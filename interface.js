@@ -127,7 +127,7 @@ export class UI {
     c.restore();
     if (world.levels > 1) {
       c.fillStyle = '#d9a441'; c.font = 'bold 11px sans-serif';
-      c.fillText(L === 0 ? 'RDC' : 'ÉTAGE', 5, 13);
+      c.fillText(L === 0 ? 'RDC' : 'ÉTAGE ' + L, 5, 13);
     }
   }
 
@@ -215,6 +215,7 @@ export class UI {
     $('lobby-members').innerHTML = room.members.map(m =>
       `<div class="mrow"><span class="sw" style="background:#${(m.look.uniform | 0).toString(16).padStart(6, '0')}"></span>` +
       `<span class="grow"><b>${esc(m.name)}</b>${m.pid === myPid ? ' (vous)' : ''} <small class="mut">Niv. ${m.level} · ${plat[m.platform] || 'PC'}${m.connected ? '' : ' · reconnexion…'}</small></span>` +
+      (room.mission === 'pvp' && m.team ? `<span class="tag">${m.team === 'cop' ? 'POLICE' : 'CRIMINEL'}</span>` : '') +
       (m.vote ? `<span class="tag">${m.vote === 'stealth' ? 'DISCRET' : 'DE FORCE'}</span>` : '') + (m.leader ? '<span class="tag lead">CHEF</span>' : `<span class="tag ${m.ready ? 'ok' : ''}">${m.ready ? 'PRÊT' : 'PAS PRÊT'}</span>`) +
       (lead && m.pid !== myPid ? `<button class="btn small" data-action="mp-kick" data-pid="${esc(m.pid)}">EXCLURE</button>` : '') + '</div>').join('');
     const mine = me && me.vote;
@@ -223,6 +224,10 @@ export class UI {
       `<button class="btn small ${mine === k ? 'primary' : ''}" data-action="mp-vote" data-tactic="${k}">${t.label.toUpperCase()} (${cnt(k)})</button>`).join(' ') +
       `<p class="mut">Tactique retenue : <b>${TACTICS[room.tactic].label}</b> — ${esc(TACTICS[room.tactic].desc)}</p>`;
     const m = missions.find(x => x.id === room.mission);
+    if (room.mission === 'pvp') {
+      $('lobby-tactic').innerHTML = '<p class="mut">Votre camp :</p>' + [['cop', 'POLICE'], ['crim', 'CRIMINELS']].map(([k, l]) =>
+        `<button class="btn small ${me && me.team === k ? 'primary' : ''}" data-action="mp-team" data-team="${k}">${l} (${room.members.filter(x => x.team === k).length})</button>`).join(' ');
+    }
     if (lead) {
       $('lobby-cfg').innerHTML =
         `<label class="field">Mission <select id="lobby-mission">${missions.map(x => `<option value="${x.id}" ${x.id === room.mission ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select></label>` +

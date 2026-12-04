@@ -1,0 +1,751 @@
+diff --git a/controls.js b/controls.js
+index 9feecd4..e23dcb2 100644
+--- a/controls.js
++++ b/controls.js
+@@ -9,6 +9,9 @@ export const ACTIONS = [
+   { id: 'interact', label: 'Interagir', def: 'KeyE' },
+   { id: 'kick', label: 'Enfoncer une porte (coup de pied)', def: 'KeyF' },
+   { id: 'reload', label: 'Recharger', def: 'KeyR' },
++  { id: 'leanl', label: 'Se pencher à gauche', def: 'KeyZ' },
++  { id: 'leanr', label: 'Se pencher à droite', def: 'KeyX' },
++  { id: 'light', label: 'Lampe torche', def: 'KeyL' },
+   { id: 'radio', label: 'Radio', def: 'KeyT' },
+   { id: 'shout', label: 'Sommation / crier', def: 'KeyG' },
+   { id: 'view', label: 'Vue 1re / 3e personne', def: 'KeyV' },
+@@ -43,7 +46,7 @@ export class Controls {
+     this.sensTouch = 1;
+     this.skip = 0;
+     this.aimScale = 1;   // réduit la sensibilité en visant
+-    this.mobile = { joyX: 0, joyY: 0, run: false, autoRun: false, crouch: false, fire: false, aim: false };
++    this.mobile = { joyX: 0, joyY: 0, run: false, autoRun: false, crouch: false, fire: false, aim: false, leanl: false, leanr: false };
+     this.mouse = [false, false, false];
+     this.onPress = () => {};
+     this.onLockChange = () => {};
+@@ -126,6 +129,7 @@ export class Controls {
+     const k = this.down.has(this.bind[action]) || (ARROWS[action] && this.down.has(ARROWS[action]));
+     if (action === 'run') return k || this.mobile.run || this.mobile.autoRun;
+     if (action === 'crouch') return k || this.mobile.crouch;
++    if (action === 'leanl' || action === 'leanr') return k || this.mobile[action];
+     if (action === 'fire') return this.mouse[0] || this.mobile.fire;
+     if (action === 'aim') return this.mouse[2] || this.mobile.aim;
+     return !!k;
+diff --git a/interface.js b/interface.js
+index 6b93f27..1aa2458 100644
+--- a/interface.js
++++ b/interface.js
+@@ -127,7 +127,7 @@ export class UI {
+     c.restore();
+     if (world.levels > 1) {
+       c.fillStyle = '#d9a441'; c.font = 'bold 11px sans-serif';
+-      c.fillText(L === 0 ? 'RDC' : 'ÉTAGE', 5, 13);
++      c.fillText(L === 0 ? 'RDC' : 'ÉTAGE ' + L, 5, 13);
+     }
+   }
+ 
+@@ -215,6 +215,7 @@ export class UI {
+     $('lobby-members').innerHTML = room.members.map(m =>
+       `<div class="mrow"><span class="sw" style="background:#${(m.look.uniform | 0).toString(16).padStart(6, '0')}"></span>` +
+       `<span class="grow"><b>${esc(m.name)}</b>${m.pid === myPid ? ' (vous)' : ''} <small class="mut">Niv. ${m.level} · ${plat[m.platform] || 'PC'}${m.connected ? '' : ' · reconnexion…'}</small></span>` +
++      (room.mission === 'pvp' && m.team ? `<span class="tag">${m.team === 'cop' ? 'POLICE' : 'CRIMINEL'}</span>` : '') +
+       (m.vote ? `<span class="tag">${m.vote === 'stealth' ? 'DISCRET' : 'DE FORCE'}</span>` : '') + (m.leader ? '<span class="tag lead">CHEF</span>' : `<span class="tag ${m.ready ? 'ok' : ''}">${m.ready ? 'PRÊT' : 'PAS PRÊT'}</span>`) +
+       (lead && m.pid !== myPid ? `<button class="btn small" data-action="mp-kick" data-pid="${esc(m.pid)}">EXCLURE</button>` : '') + '</div>').join('');
+     const mine = me && me.vote;
+@@ -223,6 +224,10 @@ export class UI {
+       `<button class="btn small ${mine === k ? 'primary' : ''}" data-action="mp-vote" data-tactic="${k}">${t.label.toUpperCase()} (${cnt(k)})</button>`).join(' ') +
+       `<p class="mut">Tactique retenue : <b>${TACTICS[room.tactic].label}</b> — ${esc(TACTICS[room.tactic].desc)}</p>`;
+     const m = missions.find(x => x.id === room.mission);
++    if (room.mission === 'pvp') {
++      $('lobby-tactic').innerHTML = '<p class="mut">Votre camp :</p>' + [['cop', 'POLICE'], ['crim', 'CRIMINELS']].map(([k, l]) =>
++        `<button class="btn small ${me && me.team === k ? 'primary' : ''}" data-action="mp-team" data-team="${k}">${l} (${room.members.filter(x => x.team === k).length})</button>`).join(' ');
++    }
+     if (lead) {
+       $('lobby-cfg').innerHTML =
+         `<label class="field">Mission <select id="lobby-mission">${missions.map(x => `<option value="${x.id}" ${x.id === room.mission ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select></label>` +
+diff --git a/lobby.js b/lobby.js
+index 0d90065..c97d742 100644
+--- a/lobby.js
++++ b/lobby.js
+@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
+ 
+ export const MAX_PLAYERS = 5;
+ const GRACE_MS = 45000;
+-const MISSIONS = ['house', 'bank', 'warehouse', 'hotel', 'mall', 'heist'];
++const MISSIONS = ['house', 'bank', 'warehouse', 'hotel', 'mall', 'heist', 'tower', 'vip', 'pvp'];
+ const DIFFS = ['easy', 'normal', 'hard'];
+ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+ 
+@@ -109,6 +109,7 @@ export class Lobby {
+       case 'ready': return this.ready(P, msg);
+       case 'config': return this.config(P, msg);
+       case 'vote': return this.vote(P, msg);
++      case 'team': { const r = this.rooms.get(P.room); if (r && r.state === 'lobby' && (msg.team === 'cop' || msg.team === 'crim')) { P.team = msg.team; this.broadcastRoom(r); } return; }
+       case 'kick': return this.kick(P, msg);
+       case 'start': return this.start(P);
+       case 'chat': return this.chat(P, msg);
+@@ -151,7 +152,7 @@ export class Lobby {
+     const prof = this.profiles[P.token] || {};
+     return {
+       pid: P.pid, name: P.name, level: levelFromXp(prof.xp || 0), platform: P.platform,
+-      ready: P.ready, connected: !!P.conn, leader: room.leader === P.token, look: prof.look || DEFAULT_LOOK, vote: P.vote || null
++      ready: P.ready, connected: !!P.conn, leader: room.leader === P.token, look: prof.look || DEFAULT_LOOK, team: P.team || null, vote: P.vote || null
+     };
+   }
+   pidOfLeader(room) { return pidOf(room.leader); }
+@@ -294,6 +295,11 @@ export class Lobby {
+     if (!room || room.state !== 'lobby') return;
+     const notReady = [...room.members.values()].filter(m => m.token !== room.leader && (!m.ready || !m.conn));
+     if (notReady.length) return this.sendTo(P, { t: 'error', code: 'notready', msg: `En attente de : ${notReady.map(m => m.name).join(', ')}` });
++    if (room.mission === 'pvp') {
++      const list = [...room.members.values()];
++      list.forEach((m, i) => { m.team ||= i % 2 ? 'crim' : 'cop'; });
++      if (!list.some(m => m.team === 'cop') || !list.some(m => m.team === 'crim')) return this.sendTo(P, { t: 'error', code: 'teams', msg: 'Il faut au moins un policier et un criminel.' });
++    }
+     room.state = 'playing';
+     room.runId++;
+     room.startedAt = Date.now();
+diff --git a/main.js b/main.js
+index 82abb88..b5e329c 100644
+--- a/main.js
++++ b/main.js
+@@ -8,6 +8,8 @@ import { MobileControls } from './mobile-controls.js';
+ import { UI } from './interface.js';
+ import { MAPS } from './maps.js';
+ import { decorate } from './decor.js';
++import { buildTower, makeHeli } from './tower.js';
++import { PVP, PvpRun, setupPvp, pvpSpawn } from './pvp.js';
+ import { Player } from './player.js';
+ import { Hostage } from './hostage.js';
+ import { Enemy } from './enemy.js';
+@@ -19,6 +21,8 @@ import { Effects } from './effects.js';
+ import { worldRay, rayCyl } from './combat.js';
+ import { HEIST, HeistRun, setupHeist } from './heist.js';
+ if (!MISSIONS.includes(HEIST)) MISSIONS.push(HEIST);
++MISSIONS.push(PVP);
++MAPS.tower = buildTower;
+ 
+ const $ = id => document.getElementById(id);
+ const settings = loadSettings();
+@@ -209,12 +213,20 @@ async function launch(info = null) {
+   await nextFrame(); await nextFrame();
+   if (info) { selMission = info.mission; selDiff = info.difficulty; selTactic = TACTICS[info.tactic] ? info.tactic : 'stealth'; }
+   const def = MISSIONS.find(m => m.id === selMission);
++  if (def.pvp && !info) { state = 'menu'; ui.loading(false); ui.show('missions'); alert('Police contre criminels se joue en ligne : Multijoueur, puis créez un salon.'); return; }
+   buildWorld(def.map, !!def.heist);
+   if (def.heist) setupHeist(world);
++  if (def.pvp) setupPvp(world);
+   nav = new Nav(world);
+   const slot = info ? Math.max(0, info.members.findIndex(m => m.pid === net.pid)) : 0;
+   const OFFS = [0, 1.1, -1.1, 2.2, -2.2];
+   player = new Player(world, { ...world.spawn, x: world.spawn.x + OFFS[slot % 5] }, profile.look);
++  if (def.pvp) {
++    const me = info.members[slot];
++    const sp = pvpSpawn(me.team, info.members.filter((m, i) => i < slot && m.team === me.team).length);
++    player.pos.set(sp.x, sp.y, sp.z); player.yaw = sp.yaw;
++  }
++  if (heli) { scene.remove(heli); heli = null; }
+   world.group.add(player.char.group);
+   player.onStep = (run, crouch) => {
+     audio.step(run, crouch);
+@@ -240,9 +252,10 @@ async function launch(info = null) {
+     hostages = def.hostages.map(h => new HostagePuppet(world, h));
+     enemies = defsE.map(e => new EnemyPuppet(world, e));
+   }
+-  mission = new (def.heist ? HeistRun : MissionRun)(def, selDiff, world, enemies.length, selTactic);
++  mission = new (def.pvp ? PvpRun : def.heist ? HeistRun : MissionRun)(def, selDiff, world, enemies.length, selTactic);
+   $('brief-name').firstChild.textContent = (def.speaker || COMMANDER).toUpperCase() + ' ';
+-  $('hud-rescued').classList.toggle('hidden', !!def.heist);
++  $('hud-rescued').classList.toggle('hidden', !!def.heist || !!def.pvp);
++  if (mp && def.pvp) for (const r of mp.remotes.values()) r.tag.visible = teamOf(r) === teamOf(player);
+   current = null; flicker = 0; aimK = 0; kick = 0; flashT = 0;
+   player.recoil = 0; player.heat = 0;
+   power.off = false; power.t = 0;
+@@ -296,6 +309,8 @@ function beginPlay() {
+   state = 'playing';
+   controls.enabled = true;
+   player.invuln = 6;
++  if (def.heli) startHeli();
++  if (def.pvp) ui.notify(teamOf(player) === 'crim' ? 'Vous êtes CRIMINEL : volez et fuyez par l’est.' : 'Vous êtes POLICIER : arrêtez les criminels.', 'ok', 6000);
+   audio.ambience(true);
+   ui.notify(`${def.title.split('—')[0].trim()} : ${enemies.length} suspects armés signalés.`, '', 5000);
+   ui.notify(`Tactique : ${TACTICS[selTactic].label.toUpperCase()}`, 'ok', 5000);
+@@ -330,6 +345,8 @@ function resume() {
+   else controls.requestLock();
+ }
+ function leaveRun() {
++  torch.visible = false; leanK = 0;
++  if (heli) { scene.remove(heli); heli = null; }
+   state = 'menu';
+   closeChat(true);
+   ui.showHud(false); ui.lockHint(false);
+@@ -351,11 +368,13 @@ function backToLobby() {
+ function endMission(r) {
+   if (state === 'results' || !mission) return;
+   r = r || mission.result();
++  const own = r.pvp ? { ...r, success: r.winner === teamOf(player), rescued: r.winner === teamOf(player) ? 1 : 0 } : null;
+   if (mp && mp.host) {
+     net.game('snap', buildSnap());
+     net.game('ev', { a: 'end', r });
+     net.send({ t: 'endrun', summary: { success: r.success, reason: r.reason || '' } });
+   }
++  if (own) r = own;
+   let lv;
+   if (mp) {
+     const l = levelFromXp(profile.xp);
+@@ -373,6 +392,12 @@ function endMission(r) {
+   player.char.setPose(r.success ? 'victory' : 'idle');
+   if (r.success) audio.success(); else audio.fail();
+   ui.renderResults(r, lv, !!mp);
++  if (r.pvp) {
++    const p = $('results-panel');
++    p.querySelector('.big-title').textContent = r.success ? 'VICTOIRE' : 'DÉFAITE';
++    p.querySelector('p.mut').textContent = (r.winner === 'cop' ? 'La police gagne. ' : 'Les criminels gagnent. ') + (r.reason || '');
++    p.querySelector('.stat-grid').innerHTML = '';
++  }
+   if (r.heist) {
+     const p = $('results-panel');
+     p.querySelector('.big-title').textContent = r.success ? 'BRAQUAGE RÉUSSI' : 'BRAQUAGE RATÉ';
+@@ -382,6 +407,42 @@ function endMission(r) {
+   ui.show('results');
+ }
+ 
++// --- équipes, hélico, câble, lampe ------------------------------------------------
++let heli = null, leanK = 0;
++function teamOf(p) {
++  if (!mp) return '';
++  const pid = p === player ? net.pid : p.pid;
++  return mp.info.members.find(m => m.pid === pid)?.team || '';
++}
++const torch = new THREE.SpotLight(0xfff4d8, 120, 28, 0.42, 0.45, 1.6);
++torch.position.set(0.2, -0.15, 0); torch.target.position.set(0, 0, -5); torch.visible = false;
++camera.add(torch, torch.target);
++function startHeli() {
++  const top = 9.25, i = mp ? Math.max(0, mp.info.members.findIndex(m => m.pid === net.pid)) : 0;
++  const x = 11 + i * 1.1, z = 12;
++  heli = makeHeli(); heli.position.set(13, top + 9, 12); heli.userData.t = 0; scene.add(heli);
++  player.pos.set(x, top + 7, z); player.yaw = 0;
++  player.startTraverse({ kind: 'rappel', speed: 1.8 }, { x, y: top + 7, z }, { x, y: top, z });
++  player.invuln = 12;
++  ui.notify('Descente en corde depuis l’hélicoptère…', 'ok', 4000);
++}
++function heliTick(dt) {
++  if (!heli) return;
++  const u = heli.userData;
++  u.t += dt; u.snd = (u.snd || 0) - dt;
++  u.rotor.rotation.y += dt * 25;
++  if (u.t > 6) { heli.position.z -= dt * (u.t - 6) * 5; heli.position.y += dt * 2; }
++  if (u.snd <= 0) { u.snd = 0.12; audio.noise(0.1, { gain: Math.max(0.02, 0.25 - u.t * 0.018), freq: 160 }); }
++  if (u.t > 15) { scene.remove(heli); heli = null; }
++}
++function leaveCable() {
++  const v = player.trav, c = v.def, floor = Math.round(v.y / 3);
++  if (v.y < 0.5) { player.trav = null; player.pos.set(c.b.x, 0, c.b.z); }
++  else if (floor >= 1 && floor <= 2 && Math.abs(v.y - floor * 3) < 0.8) { player.trav = null; player.pos.set(c.inside, floor * 3, c.b.z); }
++  else if (v.y > c.a.y - 1) { player.trav = null; player.pos.set(c.a.x, c.a.y, c.a.z); }
++  else ui.notify('Placez-vous devant une ouverture (étage 1 ou 2), tout en bas ou tout en haut.', '', 2500);
++}
++
+ // --- interactions ------------------------------------------------------------------
+ function findInteractable() {
+   const f = player.forward();
+@@ -405,7 +466,7 @@ function findInteractable() {
+       const d = Math.hypot(from.x - player.pos.x, from.z - player.pos.z);
+       if (d > 1.8 || Math.abs(from.y - player.pos.y) > 1.5 || d >= bd) continue;
+       bd = d;
+-      const text = t.kind === 'climb' ? (to.y > from.y ? 'Escalader' : 'Redescendre') : t.kind === 'zip' ? 'Se suspendre à la tyrolienne' : 'Descendre en rappel';
++      const text = t.kind === 'cable' ? 'Se suspendre au' : t.kind === 'climb' ? (to.y > from.y ? 'Escalader' : 'Redescendre') : t.kind === 'zip' ? 'Se suspendre à la tyrolienne' : 'Descendre en rappel';
+       best = { type: 'trav', obj: { t, from, to }, text: `${text} — ${t.name}` };
+     }
+   }
+@@ -415,7 +476,7 @@ function findInteractable() {
+     consider('hostage', h, h.pos.x, h.pos.z, h.pos.y, t);
+   }
+   for (const e of enemies) if (e.state === 'surrender') consider('enemy', e, e.pos.x, e.pos.z, e.pos.y, 'Menotter le suspect');
+-  if (mp) for (const r of mp.remotes.values()) if (r.dead && r.fresh) consider('revive', r, r.pos.x, r.pos.z, r.pos.y, `Réanimer ${r.name}`, 2.2);
++  if (mp) for (const r of mp.remotes.values()) if (r.dead && r.fresh && (!mission.def.pvp || teamOf(r) === teamOf(player))) consider('revive', r, r.pos.x, r.pos.z, r.pos.y, `Réanimer ${r.name}`, 2.2);
+   if (world.supply) consider('supply', world.supply, world.supply.x, world.supply.z, 0, 'Se réapprovisionner (munitions + soins)', 2.4);
+   return best;
+ }
+@@ -556,7 +617,7 @@ function reviveLocal() {
+ // Résout une salve (hôte / solo) : dégâts, civils, effets, diffusion aux invités. Renvoie { hit }
+ function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
+   const T = TAC();
+-  const dmgMap = new Map();
++  const dmgMap = new Map(), pvpDmg = new Map();
+   let civ = null, head = false;
+   const ends = [];
+   for (const [dx, dy, dz] of dirs) {
+@@ -572,12 +633,23 @@ function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
+       const t = rayCyl(ox, oy, oz, dx, dy, dz, h.pos.x, h.pos.y, h.pos.z, 0.35, 1.7, tBest);
+       if (t < tBest) { tBest = t; target = { h }; }
+     }
++    if (mission.def.pvp) {
++      const by = mp.shooter || net.pid, mine = mp.info.members.find(m => m.pid === by)?.team;
++      for (const q of playersList()) {
++        if (q.dead || teamOf(q) === mine) continue;
++        const t = rayCyl(ox, oy, oz, dx, dy, dz, q.pos.x, q.pos.y, q.pos.z, 0.35, 1.8, tBest);
++        if (t < tBest) { tBest = t; target = { q }; }
++      }
++    }
+     ends.push([r2(ox + dx * tBest), r2(oy + dy * tBest), r2(oz + dz * tBest), !target && tBest < def.range ? 1 : 0]);
+     if (target && target.e) {
+       let dmg = def.dmg * (1 - 0.5 * tBest / def.range) * T.dmg;
+       if (target.head) { dmg *= 2; head = true; }                              // tir à la tête : x2
+       if (target.e.state !== 'combat') dmg *= T.sneak;                         // suspect surpris (tactique discrète)
+       dmgMap.set(target.e, (dmgMap.get(target.e) || 0) + dmg);
++    } else if (target && target.q) {
++      const d = def.dmg * 0.7 * (1 - 0.5 * tBest / def.range);
++      pvpDmg.set(target.q, (pvpDmg.get(target.q) || 0) + d);
+     } else if (target) civ = target.h;
+   }
+   const quiet = T.noise < 1 || !!def.suppressed;
+@@ -585,6 +657,11 @@ function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
+   evSend({ a: 'shot', w: def.id, f: [r2(muzzle.x), r2(muzzle.y), r2(muzzle.z)], e: ends, p: silent ? net.pid : (mp && mp.shooter) || '', q: quiet ? 1 : 0 });
+   let hit = false;
+   for (const [e, dmg] of dmgMap) { hit = true; e.hurt(dmg, ctx); }
++  for (const [q, dmg] of pvpDmg) {
++    hit = true;
++    if (q === player) damagePlayer(Math.min(60, dmg));
++    else net.game('to', { a: 'hurt', d: Math.min(60, dmg) }, q.pid);
++  }
+   if (civ) {
+     mission.civHits++;
+     notifyAll('Tir sur un civil ! −300 points', 'bad', 3000);
+@@ -595,7 +672,8 @@ function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
+ 
+ function playerShoot() {
+   const def = loadout.cur.def;
+-  const ox = player.pos.x, oy = player.pos.y + player.eyeHeight, oz = player.pos.z;
++  const lo = leanOffset();
++  const ox = player.pos.x + lo.x, oy = player.pos.y + player.eyeHeight, oz = player.pos.z + lo.z;
+   const aimPitch = player.pitch + player.recoil;
+   const cp0 = Math.cos(aimPitch);
+   const fx = -Math.sin(player.yaw) * cp0, fy = Math.sin(aimPitch), fz = -Math.cos(player.yaw) * cp0;
+@@ -646,6 +724,7 @@ function toggleDoor(d, who) {
+ }
+ 
+ function doInteract() {
++  if (player.trav?.kind === 'cable') { leaveCable(); return; }
+   if (!current || player.trav) return;
+   player.char.flash('interact', 0.5);
+   const guest = mp && !mp.host;
+@@ -770,8 +849,15 @@ function policeWave() {
+   }
+   notifyAll('La POLICE donne l’assaut !', 'bad', 4500, 'radio');
+ }
+-function heistProp(p, tell) {
++function heistProp(p, tell, who) {
+   const m = mission;
++  if (m.def.pvp) {
++    if (teamOf(who) !== 'crim') { tell('Seuls les criminels prennent l’argent.'); return; }
++    hideProp(p);
++    m.loot += p.kind === 'cash' ? 30000 : 15000;
++    notifyAll('Butin : ' + m.loot.toLocaleString('fr-CA') + ' $', 'bad', 2500, 'radio');
++    return;
++  }
+   if (p.kind === 'cash' || p.kind === 'till') {
+     hideProp(p);
+     m.loot += p.kind === 'cash' ? 30000 : 15000;
+@@ -832,7 +918,7 @@ function doShout() {
+ function usProp(p, who) {
+   if (p.used) return false;
+   if (['cash', 'till', 'cams', 'phone', 'mega'].includes(p.kind)) {
+-    heistProp(p, text => (who === player ? ui.notify(text, '', 2500) : net.game('to', { a: 'notify', text }, who.pid)));
++    heistProp(p, text => (who === player ? ui.notify(text, '', 2500) : net.game('to', { a: 'notify', text }, who.pid)), who);
+     return true;
+   }
+   hideProp(p);
+@@ -870,6 +956,7 @@ controls.onPress = a => {
+   if (a === 'interact') doInteract();
+   else if (a === 'radio') doRadio();
+   else if (a === 'shout') doShout();
++  else if (a === 'light') { torch.visible = !torch.visible; audio.click(); }
+   else if (a === 'view') player.thirdPerson = !player.thirdPerson;
+   else if (a === 'jump') player.jumpReq = true;
+   else if (a === 'pause') pause();
+@@ -909,13 +996,29 @@ function randomEvent(type) {
+ }
+ 
+ // --- boucle -----------------------------------------------------------------------
++function leanOffset() {
++  const rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
++  let d = leanK * 0.55;
++  if (d) {
++    const x = player.pos.x, y = player.pos.y + player.eyeHeight, z = player.pos.z;
++    d *= Math.max(0, world.firstHit(x, y, z, x + rx * d * 1.3, y, z + rz * d * 1.3) - 0.1);
++  }
++  return { x: rx * d, z: rz * d };
++}
+ function updateCamera(dt) {
++  const want = player.dead ? 0 : (controls.isDown('leanr') ? 1 : 0) - (controls.isDown('leanl') ? 1 : 0);
++  leanK += (want - leanK) * Math.min(1, dt * 10);
++  if (Math.abs(leanK) < 0.01 && !want) leanK = 0;
++  heliTick(dt);
+   const eye = player.eyeHeight;
+   if (!player.thirdPerson) {
+     const bob = Math.sin(player.bobPhase) * 0.02 * Math.min(player.speed / 4.6, 1);
+     camera.rotation.order = 'YXZ';
+     camera.position.set(player.pos.x, player.pos.y + eye + bob, player.pos.z);
+     camera.rotation.set(Math.min(1.5, player.pitch + (player.recoil || 0)), player.yaw, 0);
++    const l = leanOffset();
++    camera.position.x += l.x; camera.position.z += l.z;
++    camera.rotation.z = -leanK * 0.16;
+   } else {
+     const hx = player.pos.x, hy = player.pos.y + eye, hz = player.pos.z;
+     const cp = Math.cos(player.pitch);
+@@ -1124,10 +1227,10 @@ function mpTick(dt) {
+       const acc = (mp.stepAcc.get(r.pid) || 0) + r.speed * dt;
+       if (r.speed > 3.5 && acc > 1.7) { ctx.alert(r.pos, 7 * TAC().step); mp.stepAcc.set(r.pid, 0); } else mp.stepAcc.set(r.pid, acc);
+     }
+-    const ev = mission.update(dt, playersList(), world);
++    const ev = mission.update(dt, playersList(), world, teamOf);
+     if (ev) gameEvent(ev);
+-    if (!mission.def.heist) commsTick();
+-    if (!mission.over && playersList().every(p => p.dead)) mission.fail("Toute l'équipe est hors combat.");
++    if (!mission.def.heist && !mission.def.pvp) commsTick();
++    if (!mission.def.pvp && !mission.over && playersList().every(p => p.dead)) mission.fail("Toute l'équipe est hors combat.");
+   } else {
+     mission.elapsed += dt;
+     const lost = performance.now() - mp.lastSnap > 6000;
+@@ -1182,12 +1285,13 @@ function frame(tms) {
+     if (mission.over) endMission();
+     if (state === 'playing' || state === 'paused') {
+       current = live && !player.dead && !player.trav ? findInteractable() : null;
+-      ui.setPrompt(current ? `[${controls.label(controls.bind.interact)}] ${current.text}` : '');
++      if (player.trav?.kind === 'cable') ui.setPrompt('Suspendu : avancer / reculer = monter / descendre · Interagir = entrer');
++      else ui.setPrompt(current ? `[${controls.label(controls.bind.interact)}] ${current.text}` : '');
+       updateCamera(dt);
+       updateViewmodel(dt);
+       uiAcc += dt; mmAcc += dt; hudAcc += dt;
+       if (uiAcc > 0.25) { uiAcc = 0; ui.setTimer(mission.remaining); ui.setObjectives(mission.objectives()); if (mp) refreshTeam(); }
+-      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked ? enemies.map(e => ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()] : []); }
++      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked ? enemies.map(e => ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()].filter(m => !mission.def.pvp || teamOf(m) === teamOf(player)) : []); }
+       if (hudAcc > 0.2) { hudAcc = 0; ui.setWeapon(loadout); }
+     }
+   } else if (state === 'results' && player) {
+@@ -1300,6 +1404,7 @@ function handleAction(a, d) {
+       saveProfile(profile); armoryRefresh();
+       break;
+     }
++    case 'mp-team': net.send({ t: 'team', team: d.team }); break;
+     case 'mp-vote': net.send({ t: 'vote', tactic: d.tactic }); break;
+     case 'launch': case 'replay': launch(); break;
+     case 'resume': resume(); break;
+diff --git a/maps.js b/maps.js
+index 860d528..6e31fa2 100644
+--- a/maps.js
++++ b/maps.js
+@@ -169,7 +169,7 @@ export class World {
+         this.addBox(A.x - 0.2, A.x + 0.2, A.y + 1.3, A.y + 1.36, A.z - 0.2, A.z + 0.2, rope, col);
+       }
+     }
+-    const lab = labelSprite({ climb: 'ESCALADE', zip: 'TYROLIENNE', rappel: 'RAPPEL' }[t.kind], '#ffd27a');
++    const lab = labelSprite({ climb: 'ESCALADE', zip: 'TYROLIENNE', rappel: 'RAPPEL', cable: 'CÂBLE' }[t.kind], '#ffd27a');
+     lab.scale.set(2.6, 0.65, 1);
+     lab.position.set(t.a.x, t.a.y + 2.2, t.a.z);
+     this.group.add(lab);
+diff --git a/missions.js b/missions.js
+index 3a93711..3766f21 100644
+--- a/missions.js
++++ b/missions.js
+@@ -371,3 +371,29 @@ export class MissionRun {
+     };
+   }
+ }
++
++// --- missions de la tour ----------------------------------------------------------------
++const foe = (x, z, level, weapon, extra = {}) => ({ x, z, level, weapon, variant: (x + z | 0) % 3, ...extra });
++const towerFoes = [
++  foe(6, 15, 0, 'pistol'), foe(15, 10, 0, 'smg', { route: [[3, 10, 0], [25, 10, 0]] }), foe(16, 6, 0, 'pistol', { min: 'normal' }),
++  foe(8, 15, 1, 'smg'), foe(20, 10, 1, 'pistol', { route: [[3, 10, 1], [25, 10, 1]] }), foe(6, 6, 1, 'shotgun', { min: 'normal' }), foe(18, 15, 1, 'rifle', { min: 'hard' }),
++  foe(8, 17, 2, 'rifle'), foe(16, 10, 2, 'smg', { route: [[3, 10, 2], [25, 10, 2]] }),
++  foe(3, 6, 2, 'rifle', { leader: true, hpMul: 1.8 })
++];
++const towerBase = {
++  map: 'tower', enemies: towerFoes, leaderRoom: 'au dernier étage, dans le bureau de direction',
++  reinforce: [foe(12, 23, 0, 'smg'), foe(16, 23, 0, 'pistol'), foe(32, 10, 0, 'rifle', { min: 'normal' })]
++};
++MISSIONS.push({
++  ...towerBase, id: 'tower', heli: true, title: 'TOUR — Assaut héliporté', place: 'Tour de bureaux, 3 étages',
++  intro: 'Un groupe armé tient une tour de trois étages. L’hélicoptère vous dépose sur le toit : descendez étage par étage.',
++  briefing: ['Dépose sur le toit en hélicoptère.', 'Entrez par la trappe, ou suspendez-vous au câble de la façade est (avancer / reculer : monter / descendre, Interagir : entrer).', 'Les escaliers sont à l’est.', 'Escortez les civils jusqu’à la zone sûre au sol.'],
++  hostages: [{ name: 'Yanis', x: 15, z: 4, level: 2, variant: 0 }, { name: 'Claire', x: 25, z: 18, level: 2, variant: 1 }, { name: 'Omar', x: 3, z: 3, level: 1, variant: 2 }, { name: 'Mia', x: 14, z: 18, level: 1, variant: 3 }, { name: 'Luc', x: 24, z: 15, level: 0, variant: 0 }],
++  talk: ['{name}, ici le Commandant Vasseur. Une tour de trois étages, cinq civils. Vous arrivez par les airs.', 'Leur chef est {leaderRoom}. Neutralisez-le puis menottez-le.']
++}, {
++  ...towerBase, id: 'vip', title: 'TOUR — Extraction du témoin', place: 'Tour de bureaux, entrée au sol',
++  intro: 'Un témoin protégé est retenu tout en haut de la tour. Montez le chercher et ramenez-le vivant.',
++  briefing: ['Entrez par la grande porte au sud.', 'Montez par les escaliers à l’est.', 'Ramenez le témoin à la zone sûre et arrêtez le chef.'],
++  hostages: [{ name: 'Le témoin', x: 24, z: 18, level: 2, variant: 2 }],
++  talk: ['{name}, un témoin est retenu au sommet de la tour. Montez, étage par étage.', 'Le chef est {leaderRoom}. Je le veux menotté.']
++});
+diff --git a/mobile-controls.js b/mobile-controls.js
+index a1e31c5..64b3132 100644
+--- a/mobile-controls.js
++++ b/mobile-controls.js
+@@ -3,6 +3,7 @@ const DEFAULT_POS = {
+   joy: { x: 0.12, y: 0.75 }, fire: { x: 0.88, y: 0.7 }, aim: { x: 0.95, y: 0.52 }, reload: { x: 0.77, y: 0.82 },
+   jump: { x: 0.95, y: 0.87 }, crouch: { x: 0.86, y: 0.9 }, interact: { x: 0.76, y: 0.62 }, kick: { x: 0.84, y: 0.48 },
+   weapon: { x: 0.68, y: 0.9 }, run: { x: 0.23, y: 0.58 }, shout: { x: 0.12, y: 0.47 }, radio: { x: 0.05, y: 0.52 },
++  leanl: { x: 0.64, y: 0.36 }, leanr: { x: 0.72, y: 0.36 }, light: { x: 0.33, y: 0.06 },
+   view: { x: 0.43, y: 0.06 }, pause: { x: 0.57, y: 0.06 }
+ };
+ const BUTTONS = [
+@@ -13,6 +14,9 @@ const BUTTONS = [
+   { id: 'radio', label: 'RADIO', title: 'Radio' },
+   { id: 'shout', label: 'CRIER', title: 'Sommation' },
+   { id: 'view', label: 'VUE', title: 'Vue' },
++  { id: 'leanl', label: '◀ PENCHE', title: 'Se pencher à gauche' },
++  { id: 'leanr', label: 'PENCHE ▶', title: 'Se pencher à droite' },
++  { id: 'light', label: 'LAMPE', title: 'Lampe torche' },
+   { id: 'pause', label: 'PAUSE', title: 'Pause' },
+   { id: 'fire', label: 'TIR', title: 'Tirer', big: true },
+   { id: 'aim', label: 'VISER', title: 'Viser' },
+@@ -130,6 +134,7 @@ export class MobileControls {
+         else if (b.id === 'run') { m.run = !m.run; el.classList.toggle('active', m.run); }
+         else if (b.id === 'aim') { m.aim = !m.aim; el.classList.toggle('active', m.aim); }
+         else if (b.id === 'fire') { m.fire = true; el.classList.add('active'); el.setPointerCapture(e.pointerId); }
++        else if (b.id === 'leanl' || b.id === 'leanr') { m[b.id] = !m[b.id]; el.classList.toggle('active', m[b.id]); }
+         else if (b.id === 'weapon') this.controls.trigger('nextweapon');
+         else this.controls.trigger(b.id);
+       });
+@@ -185,8 +190,8 @@ export class MobileControls {
+ 
+   reset() {
+     const m = this.controls.mobile;
+-    m.joyX = 0; m.joyY = 0; m.run = false; m.autoRun = false; m.crouch = false; m.fire = false; m.aim = false;
+-    for (const id of ['run', 'crouch', 'fire', 'aim']) this.els[id].classList.remove('active');
++    m.joyX = 0; m.joyY = 0; m.run = false; m.autoRun = false; m.crouch = false; m.fire = false; m.aim = false; m.leanl = false; m.leanr = false;
++    for (const id of ['run', 'crouch', 'fire', 'aim', 'leanl', 'leanr']) this.els[id].classList.remove('active');
+     this.knob.style.transform = 'translate(-50%,-50%)';
+     this.joyId = null; this.lookId = null;
+   }
+diff --git a/player.js b/player.js
+index 841e912..705618e 100644
+--- a/player.js
++++ b/player.js
+@@ -27,14 +27,14 @@ export class Player {
+     this.char = new Character({ uniform: look.uniform ?? 0x2f3b4d, pants: 0x232b36, vest: look.vest ?? 0x1d1f22, helmet: look.helmet !== false, helmetColor: look.helmetColor, skin: 0xd2a47c });
+   }
+ 
+-  get level() { return this.pos.y > 2.5 ? 1 : 0; }
++  get level() { return this.world.levelOf(this.pos.y); }
+   get eyeHeight() { return 1.65 - 0.55 * this.crouchAmt; }
+   forward() { return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) }; }
+ 
+   // Escalade / rappel / tyrolienne : trajet automatique entre deux points
+   startTraverse(t, from, to) {
+     const dist = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+-    this.trav = { kind: t.kind, from: { ...from }, to: { ...to }, t: 0, dur: Math.max(0.8, dist / (t.speed || 3)) };
++    this.trav = { kind: t.kind, def: t, y: from.y, from: { ...from }, to: { ...to }, t: 0, dur: Math.max(0.8, dist / (t.speed || 3)) };
+     this.vy = 0; this.grounded = false; this.crouchAmt = 0;
+   }
+   stepTraverse(dt) {
+@@ -57,6 +57,17 @@ export class Player {
+     this.yaw -= look.x;
+     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - look.y));
+ 
++    if (this.trav && this.trav.kind === 'cable') {
++      const c = this.trav.def, mv = controls.move();
++      this.trav.y = Math.max(0, Math.min(c.a.y - 0.4, this.trav.y + mv.y * c.speed * dt));
++      this.pos.set(c.b.x, this.trav.y, c.b.z);
++      this.speed = 0; this.vy = 0; this.grounded = false;
++      this.char.group.visible = this.thirdPerson;
++      this.char.group.position.copy(this.pos);
++      this.char.group.rotation.y = this.yaw;
++      this.char.update(dt, { speed: 0, crouch: 0.6, aim: this.pitch });
++      return;
++    }
+     if (this.trav) { this.stepTraverse(dt); return; }
+     const mv = controls.move();
+     const crouching = controls.isDown('crouch');
+diff --git a/puppets.js b/puppets.js
+index d3d93d1..a93a109 100644
+--- a/puppets.js
++++ b/puppets.js
+@@ -129,7 +129,7 @@ export class RemotePlayer extends Puppet {
+     this.char.group.add(this.tag);
+     this.isRemote = true;
+   }
+-  get level() { return this.pos.y > 2.5 ? 1 : 0; }
++  get level() { return this.world.levelOf(this.pos.y); }
+   forward() { return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) }; }
+   // s = { x, y, z, a (yaw), p (pitch), c (accroupi 0..1), v (vitesse), w (arme), h (vie), d (à terre), q (vise) }
+   apply(s) {
+diff --git a/pvp.js b/pvp.js
+new file mode 100644
+index 0000000..085c659
+--- /dev/null
++++ b/pvp.js
+@@ -0,0 +1,54 @@
++// Police contre criminels (joueurs contre joueurs).
++import { MissionRun, fmtTime } from './missions.js';
++
++export const PVP_TARGET = 60000;
++export const PVP = {
++  id: 'pvp', map: 'bank', pvp: true, title: 'POLICE CONTRE CRIMINELS — La banque', place: 'Joueurs contre joueurs (2 à 5, en ligne)',
++  speaker: 'Central', intro: 'Les criminels vident la banque et fuient par la porte EST. La police les arrête. Choisissez votre camp dans le salon.',
++  briefing: ['Criminels : volez 60 000 $ puis rejoignez la zone verte à l’est.', 'Police : mettez tous les criminels à terre ou tenez jusqu’à la fin du chrono.', 'Un coéquipier peut réanimer.'],
++  talk: ['{name}, partie en équipes. Les criminels volent l’argent et fuient par l’est. La police les en empêche.'],
++  hostages: [], enemies: [], reinforce: []
++};
++const CASH = [['cash', 14.2, 2.4], ['cash', 18.8, 2.4], ['till', 4, 8.6], ['till', 16, 8.6]];
++export function setupPvp(world) {
++  for (const [kind, x, z] of CASH) world.addProp({ kind, x, y: 0, z });
++  world.safeZone = { x0: 34, x1: 39, z0: 8, z1: 14 };
++}
++export const pvpSpawn = (team, i) => (team === 'crim' ? { x: 15 + i * 1.2, y: 0, z: 6, yaw: Math.PI } : { x: 10 + i * 1.4, y: 0, z: 26, yaw: 0 });
++
++export class PvpRun extends MissionRun {
++  constructor(def, diffKey, world, n, tactic) {
++    super(def, diffKey, world, 0, tactic);
++    this.timeLimit = 360; this.needLeader = false; this.loot = 0; this.winner = '';
++  }
++  end(winner, reason) { this.over = true; this.winner = winner; this.success = false; this.failReason = reason; }
++  update(dt, players, world, teamOf) {
++    if (this.over) return null;
++    this.elapsed += dt;
++    const crim = players.filter(p => teamOf(p) === 'crim'), cops = players.filter(p => teamOf(p) === 'cop');
++    const alive = crim.filter(p => !p.dead);
++    // on attend que les deux camps aient fini de charger (45 s au maximum)
++    if (!this.ready && crim.length && cops.length) this.ready = true;
++    if (!this.ready && this.elapsed < 45) return null;
++    if (!alive.length) this.end('cop', 'Tous les criminels sont à terre.');
++    else if (!cops.some(p => !p.dead)) this.end('crim', 'Toute la police est à terre.');
++    else if (this.loot >= PVP_TARGET && alive.every(p => world.inSafeZone(p.pos.x, p.pos.z))) this.end('crim', 'Les criminels se sont enfuis.');
++    else if (this.elapsed >= this.timeLimit) this.end('cop', 'Temps écoulé : la banque est encerclée.');
++    return null;
++  }
++  snapshot() { return { ...super.snapshot(), lt: this.loot }; }
++  applySnapshot(m) { super.applySnapshot(m); this.loot = m.lt || 0; }
++  objectives() {
++    return [
++      { main: true, text: `Butin des criminels : ${this.loot.toLocaleString('fr-CA')} / ${PVP_TARGET.toLocaleString('fr-CA')} $`, done: this.loot >= PVP_TARGET },
++      { main: true, text: `Criminels : fuir par l’est · Police : les arrêter (${fmtTime(this.remaining)})`, done: false }
++    ];
++  }
++  result() {
++    return {
++      missionId: 'pvp', difficulty: this.diffKey, success: false, pvp: true, winner: this.winner || 'cop', reason: this.failReason, loot: this.loot,
++      rescued: 0, total: 1, time: this.elapsed, neutralised: 0, enemyTotal: 0, arrested: 0, civHits: 0, tactic: this.tactic,
++      discreet: false, alarms: 0, intel: 0, intelTotal: 0, leader: false, needLeader: false, rooms: false, fast: false, suspects: false, score: 800, xp: 100
++    };
++  }
++}
+diff --git a/server.js b/server.js
+index 492b518..ff0691a 100644
+--- a/server.js
++++ b/server.js
+@@ -21,7 +21,7 @@ const TYPES = {
+ const PUBLIC_FILES = new Set([
+   'index.html', 'style.css', 'main.js', 'player.js', 'controls.js', 'mobile-controls.js', 'multiplayer.js', 'missions.js', 'maps.js',
+   'npc.js', 'hostage.js', 'enemy.js', 'nav.js', 'combat.js', 'weapons.js', 'inventory.js', 'effects.js', 'character.js',
+-  'audio.js', 'interface.js', 'database.js', 'puppets.js', 'heist.js', 'decor.js', 'vendor/three.module.js'
++  'audio.js', 'interface.js', 'database.js', 'puppets.js', 'heist.js', 'tower.js', 'pvp.js', 'decor.js', 'vendor/three.module.js'
+ ]);
+ 
+ const lobby = new Lobby(path.join(root, 'data', 'profiles.json'));
+diff --git a/tower.js b/tower.js
+new file mode 100644
+index 0000000..136e467
+--- /dev/null
++++ b/tower.js
+@@ -0,0 +1,100 @@
++// Tour à 3 étages : carte, missions, hélicoptère.
++import * as THREE from 'three';
++import { World, FH } from './maps.js';
++
++const lam = (c, extra = {}) => new THREE.MeshLambertMaterial({ color: c, ...extra });
++const ROOF = FH * 3 + 0.25;
++
++export function buildTower() {
++  const w = new World();
++  w.levels = 3;
++  w.sky = { bg: 0x1b2540, fog: 0x1b2540, fogNear: 55, fogFar: 150, hemi: 1, sun: 0.9 };
++  w.footprint = { x0: 0, x1: 28, z0: 0, z1: 20 };
++  w.bounds = { minX: -12, maxX: 40, minZ: -12, maxZ: 38 };
++  w.navBounds = { x0: -6, x1: 34, z0: -6, z1: 34 };
++  w.roof = { y: FH * 3, x0: -0.3, x1: 28.3, z0: -0.3, z1: 20.3 };
++  w.minimap = { x0: -1, z0: -1, w: 30, h: 32 };
++  const M = {
++    out: lam(0x9aa6b4), inn: lam(0xe4e1da), slab: lam(0x8d877c), roof: lam(0x4a4e55), stair: lam(0x77716a),
++    wood: lam(0x8a6038), sofa: lam(0x3d5570), metal: lam(0x7d868f), glass: lam(0x9fd4ff, { transparent: true, opacity: 0.35 })
++  };
++  const box = (x0, x1, y0, y1, z0, z1, mat, o) => w.addBox(x0, x1, y0, y1, z0, z1, mat, o);
++  box(-40, 70, -0.3, -0.02, -40, 70, lam(0x55585e), { collide: false });
++  w.surfaces.push({ x0: -80, x1: 120, z0: -80, z1: 120, h: 0 });
++
++  const names = [['Réception', 'Café', 'Sécurité'], ['Bureaux ouest', 'Salle de réunion', 'Serveurs'], ['Direction', 'Salle du conseil', 'Archives']];
++  for (let l = 0; l < 3; l++) {
++    const R = (id, name, x0, x1, z0, z1, color) => w.rooms.push({ id: id + l, name, level: l, x0, x1, z0, z1, color });
++    R('a', names[l][0], 0, 11, 0, 9, [0xb8b0a0, 0x7a8fa6, 0x8a5a48][l]);
++    R('b', names[l][1], 11, 20, 0, 9, [0x9a7a55, 0x8fa68a, 0x6a5a7a][l]);
++    R('c', names[l][2], 0, 28, 11, 20, [0x9aa5ad, 0x6c747c, 0x9b8a72][l]);
++    w.rooms.push({ id: 'h' + l, name: 'Couloir', level: l, x0: 0, x1: 28, z0: 9, z1: 11, color: 0x6f6a62 });
++    const y = l * FH;
++    for (const r of w.rooms.filter(r => r.level === l)) box(r.x0 + 0.05, r.x1 - 0.05, y, y + 0.03, r.z0 + 0.05, r.z1 - 0.05, lam(r.color), { collide: false, cast: false });
++
++    const win = list => list.map(c => ({ c, w: 1.8, type: 'window' }));
++    w.wall('x', 0, 0, 28, l, win([3, 8, 15]), M.out, M.glass);
++    w.wall('x', 20, 0, 28, l, l ? win([4, 9, 14, 19, 24]) : [{ c: 14, w: 1.6, type: 'door' }, ...win([4, 9, 20, 25])], M.out, M.glass);
++    w.wall('z', 0, 0, 20, l, win([4, 15.5]), M.out, M.glass);
++    w.wall('z', 28, 0, 20, l, l ? [{ c: 15.5, w: 1.4, type: 'opening' }] : [{ c: 10, w: 1.2, type: 'door' }], M.out, M.glass);
++    w.wall('x', 9, 0, 20, l, [{ c: 5, w: 1.1, type: 'door' }, { c: 15, w: 1.1, type: 'door' }], M.inn);
++    w.wall('x', 11, 0, 28, l, [{ c: 6, w: 1.1, type: 'door' }, { c: 18, w: 1.4, type: 'opening' }], M.inn);
++    w.wall('z', 11, 0, 9, l, [], M.inn);
++    w.wall('z', 20, 0, 9, l, [], M.inn);
++
++    const furn = (cx, cz, fw, fd, h, mat) => box(cx - fw / 2, cx + fw / 2, y, y + h, cz - fd / 2, cz + fd / 2, mat, { kind: 'furniture' });
++    furn(4, 3.5, 3, 1, 0.8, M.wood); furn(8, 6, 2, 0.9, 0.8, M.wood); furn(15.5, 4.5, 4, 1.6, 0.8, M.wood);
++    furn(4, 15.5, 3, 0.9, 0.9, M.sofa); furn(11, 16, 3.5, 1, 0.8, M.wood); furn(22, 17, 4, 0.8, 1.9, M.metal);
++    furn(1, 12.2, 0.7, 0.7, 1.2, lam(0x2f6b3b));
++  }
++  // dalles percées au-dessus des deux escaliers
++  const slab = (x0, x1, z0, z1, h) => { box(x0, x1, h - 0.2, h, z0, z1, M.slab, { collide: false }); w.surfaces.push({ x0, x1, z0, z1, h }); };
++  const holed = (h, z0h, z1h) => { slab(-0.1, 28.1, -0.1, z0h, h); slab(-0.1, 21, z0h, z1h, h); slab(26, 28.1, z0h, z1h, h); slab(-0.1, 28.1, z1h, 20.1, h); };
++  holed(FH, 1, 3.6);       // escalier rez -> 1
++  holed(FH * 2, 5.4, 8);   // escalier 1 -> 2
++  const stair = (z0, z1, h0) => {
++    w.ramps.push({ x0: 21, x1: 26, z0, z1, h0, h1: h0 + FH });
++    for (let i = 0; i < 14; i++) box(21 + i * 5 / 14, 21 + (i + 1) * 5 / 14, h0, h0 + FH * (i + 0.5) / 14, z0, z1, M.stair, { collide: false });
++    for (const z of [z0 - 0.1, z1 + 0.1]) box(21, 26, h0, h0 + FH + 1, z - 0.08, z + 0.08, M.inn, { kind: 'wall', draw: true });
++  };
++  stair(1, 3.6, 0);
++  stair(5.4, 8, FH);
++  // volumes fermés sous / au-dessus des escaliers (l'IA suit les rampes par leur emprise au sol)
++  box(21, 26, 0, FH - 0.2, 5.4, 8, M.inn, { kind: 'wall', draw: true });
++  box(21, 26, FH * 2, FH * 3, 1, 3.6, M.inn, { kind: 'wall', draw: true });
++  box(w.roof.x0, w.roof.x1, FH * 3, ROOF, w.roof.z0, w.roof.z1, M.roof, { collide: false });
++  w.surfaces.push({ x0: w.roof.x0, x1: w.roof.x1, z0: w.roof.z0, z1: w.roof.z1, h: ROOF });
++  for (const [x0, x1, z0, z1] of [[0, 28, 0, 0.3], [0, 28, 19.7, 20], [0, 0.3, 0, 20], [27.7, 28, 0, 20]]) box(x0, x1, ROOF, ROOF + 1.1, z0, z1, M.roof, { kind: 'wall' });
++  // héliport
++  box(9, 17, ROOF, ROOF + 0.02, 6, 14, lam(0x2b2d31), { collide: false });
++  for (const [x0, x1, z0, z1] of [[11.4, 12, 8, 12], [14, 14.6, 8, 12], [12, 14, 9.7, 10.3]]) box(x0, x1, ROOF, ROOF + 0.04, z0, z1, lam(0xe8c25a), { collide: false });
++
++  w.safeZone = { x0: 10, x1: 18, z0: 24, z1: 30 };
++  const sz = new THREE.Mesh(new THREE.PlaneGeometry(8, 6), new THREE.MeshBasicMaterial({ color: 0x2fa84a, transparent: true, opacity: 0.35 }));
++  sz.rotation.x = -Math.PI / 2; sz.position.set(14, 0.04, 27); w.group.add(sz);
++  w.supply = { x: 7, z: 26 };
++  box(6.5, 7.5, 0, 0.8, 25.65, 26.35, lam(0x3b6b3f), { kind: 'furniture' });
++
++  for (let l = 0; l < 3; l++) for (const [x, z] of [[6, 4], [15, 15], [24, 15]]) w.addLight(x, l * FH + 2.5, z, l === 1 ? 1 : 2, 0xfff0d0, 24, 11);
++  w.spawn = { x: 14, y: 0, z: 31, yaw: 0 };
++  for (const [kind, x, y, z] of [['intel', 2, 6, 2], ['intel', 26, 3, 18], ['intel', 18, 0, 2], ['medkit', 1.5, 3, 10], ['ammo', 26, 6, 10], ['breaker', 27.4, 0, 18]]) w.addProp({ kind, x, y, z, rot: -Math.PI / 2 });
++
++  // trappe du toit vers le dernier étage, et câbles de façade (on reste suspendu)
++  w.addTraversal({ kind: 'rappel', name: 'Descendre par la trappe', a: { x: 4, y: ROOF, z: 10 }, b: { x: 4, y: FH * 2, z: 10 }, speed: 2.5 });
++  w.addTraversal({ kind: 'cable', name: 'câble de façade (est)', a: { x: 27, y: ROOF, z: 15.5 }, b: { x: 28.55, y: 0, z: 15.5 }, speed: 2, inside: 26.8 });
++  return w;
++}
++
++// --- hélicoptère ---------------------------------------------------------------------------
++export function makeHeli() {
++  const g = new THREE.Group();
++  const part = (w, h, d, x, y, z, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lam(c)); m.position.set(x, y, z); g.add(m); return m; };
++  part(2.2, 1.6, 4, 0, 0, 0, 0x1c2a3a); part(2, 0.9, 1.2, 0, 0.1, -2.4, 0x3d5a78); part(0.5, 0.5, 4.2, 0, 0.3, 4, 0x1c2a3a);
++  part(0.12, 1.4, 0.7, 0, 0.9, 6, 0x1c2a3a);
++  for (const x of [-1.1, 1.1]) { part(0.12, 0.12, 3.4, x, -1.3, 0, 0x111111); part(0.1, 0.5, 0.1, x * 0.9, -1.05, -1, 0x111111); part(0.1, 0.5, 0.1, x * 0.9, -1.05, 1, 0x111111); }
++  const rotor = new THREE.Group();
++  for (const rot of [0, Math.PI / 2]) { const b = new THREE.Mesh(new THREE.BoxGeometry(9, 0.06, 0.3), lam(0x0d0d0f)); b.rotation.y = rot; rotor.add(b); }
++  rotor.position.y = 1.05; g.add(rotor);
++  g.userData.rotor = rotor;
++  return g;
++}

@@ -27,14 +27,14 @@ export class Player {
     this.char = new Character({ uniform: look.uniform ?? 0x2f3b4d, pants: 0x232b36, vest: look.vest ?? 0x1d1f22, helmet: look.helmet !== false, helmetColor: look.helmetColor, skin: 0xd2a47c });
   }
 
-  get level() { return this.pos.y > 2.5 ? 1 : 0; }
+  get level() { return this.world.levelOf(this.pos.y); }
   get eyeHeight() { return 1.65 - 0.55 * this.crouchAmt; }
   forward() { return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) }; }
 
   // Escalade / rappel / tyrolienne : trajet automatique entre deux points
   startTraverse(t, from, to) {
     const dist = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
-    this.trav = { kind: t.kind, from: { ...from }, to: { ...to }, t: 0, dur: Math.max(0.8, dist / (t.speed || 3)) };
+    this.trav = { kind: t.kind, def: t, y: from.y, from: { ...from }, to: { ...to }, t: 0, dur: Math.max(0.8, dist / (t.speed || 3)) };
     this.vy = 0; this.grounded = false; this.crouchAmt = 0;
   }
   stepTraverse(dt) {
@@ -57,6 +57,17 @@ export class Player {
     this.yaw -= look.x;
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - look.y));
 
+    if (this.trav && this.trav.kind === 'cable') {
+      const c = this.trav.def, mv = controls.move();
+      this.trav.y = Math.max(0, Math.min(c.a.y - 0.4, this.trav.y + mv.y * c.speed * dt));
+      this.pos.set(c.b.x, this.trav.y, c.b.z);
+      this.speed = 0; this.vy = 0; this.grounded = false;
+      this.char.group.visible = this.thirdPerson;
+      this.char.group.position.copy(this.pos);
+      this.char.group.rotation.y = this.yaw;
+      this.char.update(dt, { speed: 0, crouch: 0.6, aim: this.pitch });
+      return;
+    }
     if (this.trav) { this.stepTraverse(dt); return; }
     const mv = controls.move();
     const crouching = controls.isDown('crouch');

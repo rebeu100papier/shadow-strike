@@ -8,6 +8,8 @@ import { MobileControls } from './mobile-controls.js';
 import { UI } from './interface.js';
 import { MAPS } from './maps.js';
 import { decorate } from './decor.js';
+import { buildTower, makeHeli } from './tower.js';
+import { PVP, PvpRun, setupPvp, pvpSpawn } from './pvp.js';
 import { Player } from './player.js';
 import { Hostage } from './hostage.js';
 import { Enemy } from './enemy.js';
@@ -19,6 +21,8 @@ import { Effects } from './effects.js';
 import { worldRay, rayCyl } from './combat.js';
 import { HEIST, HeistRun, setupHeist } from './heist.js';
 if (!MISSIONS.includes(HEIST)) MISSIONS.push(HEIST);
+MISSIONS.push(PVP);
+MAPS.tower = buildTower;
 
 const $ = id => document.getElementById(id);
 const settings = loadSettings();
@@ -209,12 +213,20 @@ async function launch(info = null) {
   await nextFrame(); await nextFrame();
   if (info) { selMission = info.mission; selDiff = info.difficulty; selTactic = TACTICS[info.tactic] ? info.tactic : 'stealth'; }
   const def = MISSIONS.find(m => m.id === selMission);
+  if (def.pvp && !info) { state = 'menu'; ui.loading(false); ui.show('missions'); alert('Police contre criminels se joue en ligne : Multijoueur, puis créez un salon.'); return; }
   buildWorld(def.map, !!def.heist);
   if (def.heist) setupHeist(world);
+  if (def.pvp) setupPvp(world);
   nav = new Nav(world);
   const slot = info ? Math.max(0, info.members.findIndex(m => m.pid === net.pid)) : 0;
   const OFFS = [0, 1.1, -1.1, 2.2, -2.2];
   player = new Player(world, { ...world.spawn, x: world.spawn.x + OFFS[slot % 5] }, profile.look);
+  if (def.pvp) {
+    const me = info.members[slot];
+    const sp = pvpSpawn(me.team, info.members.filter((m, i) => i < slot && m.team === me.team).length);
+    player.pos.set(sp.x, sp.y, sp.z); player.yaw = sp.yaw;
+  }
+  if (heli) { scene.remove(heli); heli = null; }
   world.group.add(player.char.group);
   player.onStep = (run, crouch) => {
     audio.step(run, crouch);
@@ -240,9 +252,10 @@ async function launch(info = null) {
     hostages = def.hostages.map(h => new HostagePuppet(world, h));
     enemies = defsE.map(e => new EnemyPuppet(world, e));
   }
-  mission = new (def.heist ? HeistRun : MissionRun)(def, selDiff, world, enemies.length, selTactic);
+  mission = new (def.pvp ? PvpRun : def.heist ? HeistRun : MissionRun)(def, selDiff, world, enemies.length, selTactic);
   $('brief-name').firstChild.textContent = (def.speaker || COMMANDER).toUpperCase() + ' ';
-  $('hud-rescued').classList.toggle('hidden', !!def.heist);
+  $('hud-rescued').classList.toggle('hidden', !!def.heist || !!def.pvp);
+  if (mp && def.pvp) for (const r of mp.remotes.values()) r.tag.visible = teamOf(r) === teamOf(player);
   current = null; flicker = 0; aimK = 0; kick = 0; flashT = 0;
   player.recoil = 0; player.heat = 0;
   power.off = false; power.t = 0;
@@ -296,6 +309,8 @@ function beginPlay() {
   state = 'playing';
   controls.enabled = true;
   player.invuln = 6;
+  if (def.heli) startHeli();
+  if (def.pvp) ui.notify(teamOf(player) === 'crim' ? 'Vous êtes CRIMINEL : volez et fuyez par l’est.' : 'Vous êtes POLICIER : arrêtez les criminels.', 'ok', 6000);
   audio.ambience(true);
   ui.notify(`${def.title.split('—')[0].trim()} : ${enemies.length} suspects armés signalés.`, '', 5000);
   ui.notify(`Tactique : ${TACTICS[selTactic].label.toUpperCase()}`, 'ok', 5000);
@@ -330,6 +345,8 @@ function resume() {
   else controls.requestLock();
 }
 function leaveRun() {
+  torch.visible = false; leanK = 0;
+  if (heli) { scene.remove(heli); heli = null; }
   state = 'menu';
   closeChat(true);
   ui.showHud(false); ui.lockHint(false);
@@ -351,11 +368,13 @@ function backToLobby() {
 function endMission(r) {
   if (state === 'results' || !mission) return;
   r = r || mission.result();
+  const own = r.pvp ? { ...r, success: r.winner === teamOf(player), rescued: r.winner === teamOf(player) ? 1 : 0 } : null;
   if (mp && mp.host) {
     net.game('snap', buildSnap());
     net.game('ev', { a: 'end', r });
     net.send({ t: 'endrun', summary: { success: r.success, reason: r.reason || '' } });
   }
+  if (own) r = own;
   let lv;
   if (mp) {
     const l = levelFromXp(profile.xp);
@@ -373,6 +392,12 @@ function endMission(r) {
   player.char.setPose(r.success ? 'victory' : 'idle');
   if (r.success) audio.success(); else audio.fail();
   ui.renderResults(r, lv, !!mp);
+  if (r.pvp) {
+    const p = $('results-panel');
+    p.querySelector('.big-title').textContent = r.success ? 'VICTOIRE' : 'DÉFAITE';
+    p.querySelector('p.mut').textContent = (r.winner === 'cop' ? 'La police gagne. ' : 'Les criminels gagnent. ') + (r.reason || '');
+    p.querySelector('.stat-grid').innerHTML = '';
+  }
   if (r.heist) {
     const p = $('results-panel');
     p.querySelector('.big-title').textContent = r.success ? 'BRAQUAGE RÉUSSI' : 'BRAQUAGE RATÉ';
@@ -380,6 +405,42 @@ function endMission(r) {
     p.querySelector('.stat-grid').innerHTML = '<span>Butin</span><span class="v">' + (+r.loot).toLocaleString('fr-CA') + ' $</span><span>Score</span><span class="v">' + (+r.score) + '</span>';
   }
   ui.show('results');
+}
+
+// --- équipes, hélico, câble, lampe ------------------------------------------------
+let heli = null, leanK = 0;
+function teamOf(p) {
+  if (!mp) return '';
+  const pid = p === player ? net.pid : p.pid;
+  return mp.info.members.find(m => m.pid === pid)?.team || '';
+}
+const torch = new THREE.SpotLight(0xfff4d8, 120, 28, 0.42, 0.45, 1.6);
+torch.position.set(0.2, -0.15, 0); torch.target.position.set(0, 0, -5); torch.visible = false;
+camera.add(torch, torch.target);
+function startHeli() {
+  const top = 9.25, i = mp ? Math.max(0, mp.info.members.findIndex(m => m.pid === net.pid)) : 0;
+  const x = 11 + i * 1.1, z = 12;
+  heli = makeHeli(); heli.position.set(13, top + 9, 12); heli.userData.t = 0; scene.add(heli);
+  player.pos.set(x, top + 7, z); player.yaw = 0;
+  player.startTraverse({ kind: 'rappel', speed: 1.8 }, { x, y: top + 7, z }, { x, y: top, z });
+  player.invuln = 12;
+  ui.notify('Descente en corde depuis l’hélicoptère…', 'ok', 4000);
+}
+function heliTick(dt) {
+  if (!heli) return;
+  const u = heli.userData;
+  u.t += dt; u.snd = (u.snd || 0) - dt;
+  u.rotor.rotation.y += dt * 25;
+  if (u.t > 6) { heli.position.z -= dt * (u.t - 6) * 5; heli.position.y += dt * 2; }
+  if (u.snd <= 0) { u.snd = 0.12; audio.noise(0.1, { gain: Math.max(0.02, 0.25 - u.t * 0.018), freq: 160 }); }
+  if (u.t > 15) { scene.remove(heli); heli = null; }
+}
+function leaveCable() {
+  const v = player.trav, c = v.def, floor = Math.round(v.y / 3);
+  if (v.y < 0.5) { player.trav = null; player.pos.set(c.b.x, 0, c.b.z); }
+  else if (floor >= 1 && floor <= 2 && Math.abs(v.y - floor * 3) < 0.8) { player.trav = null; player.pos.set(c.inside, floor * 3, c.b.z); }
+  else if (v.y > c.a.y - 1) { player.trav = null; player.pos.set(c.a.x, c.a.y, c.a.z); }
+  else ui.notify('Placez-vous devant une ouverture (étage 1 ou 2), tout en bas ou tout en haut.', '', 2500);
 }
 
 // --- interactions ------------------------------------------------------------------
@@ -405,7 +466,7 @@ function findInteractable() {
       const d = Math.hypot(from.x - player.pos.x, from.z - player.pos.z);
       if (d > 1.8 || Math.abs(from.y - player.pos.y) > 1.5 || d >= bd) continue;
       bd = d;
-      const text = t.kind === 'climb' ? (to.y > from.y ? 'Escalader' : 'Redescendre') : t.kind === 'zip' ? 'Se suspendre à la tyrolienne' : 'Descendre en rappel';
+      const text = t.kind === 'cable' ? 'Se suspendre au' : t.kind === 'climb' ? (to.y > from.y ? 'Escalader' : 'Redescendre') : t.kind === 'zip' ? 'Se suspendre à la tyrolienne' : 'Descendre en rappel';
       best = { type: 'trav', obj: { t, from, to }, text: `${text} — ${t.name}` };
     }
   }
@@ -415,7 +476,7 @@ function findInteractable() {
     consider('hostage', h, h.pos.x, h.pos.z, h.pos.y, t);
   }
   for (const e of enemies) if (e.state === 'surrender') consider('enemy', e, e.pos.x, e.pos.z, e.pos.y, 'Menotter le suspect');
-  if (mp) for (const r of mp.remotes.values()) if (r.dead && r.fresh) consider('revive', r, r.pos.x, r.pos.z, r.pos.y, `Réanimer ${r.name}`, 2.2);
+  if (mp) for (const r of mp.remotes.values()) if (r.dead && r.fresh && (!mission.def.pvp || teamOf(r) === teamOf(player))) consider('revive', r, r.pos.x, r.pos.z, r.pos.y, `Réanimer ${r.name}`, 2.2);
   if (world.supply) consider('supply', world.supply, world.supply.x, world.supply.z, 0, 'Se réapprovisionner (munitions + soins)', 2.4);
   return best;
 }
@@ -556,7 +617,7 @@ function reviveLocal() {
 // Résout une salve (hôte / solo) : dégâts, civils, effets, diffusion aux invités. Renvoie { hit }
 function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
   const T = TAC();
-  const dmgMap = new Map();
+  const dmgMap = new Map(), pvpDmg = new Map();
   let civ = null, head = false;
   const ends = [];
   for (const [dx, dy, dz] of dirs) {
@@ -572,12 +633,23 @@ function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
       const t = rayCyl(ox, oy, oz, dx, dy, dz, h.pos.x, h.pos.y, h.pos.z, 0.35, 1.7, tBest);
       if (t < tBest) { tBest = t; target = { h }; }
     }
+    if (mission.def.pvp) {
+      const by = mp.shooter || net.pid, mine = mp.info.members.find(m => m.pid === by)?.team;
+      for (const q of playersList()) {
+        if (q.dead || teamOf(q) === mine) continue;
+        const t = rayCyl(ox, oy, oz, dx, dy, dz, q.pos.x, q.pos.y, q.pos.z, 0.35, 1.8, tBest);
+        if (t < tBest) { tBest = t; target = { q }; }
+      }
+    }
     ends.push([r2(ox + dx * tBest), r2(oy + dy * tBest), r2(oz + dz * tBest), !target && tBest < def.range ? 1 : 0]);
     if (target && target.e) {
       let dmg = def.dmg * (1 - 0.5 * tBest / def.range) * T.dmg;
       if (target.head) { dmg *= 2; head = true; }                              // tir à la tête : x2
       if (target.e.state !== 'combat') dmg *= T.sneak;                         // suspect surpris (tactique discrète)
       dmgMap.set(target.e, (dmgMap.get(target.e) || 0) + dmg);
+    } else if (target && target.q) {
+      const d = def.dmg * 0.7 * (1 - 0.5 * tBest / def.range);
+      pvpDmg.set(target.q, (pvpDmg.get(target.q) || 0) + d);
     } else if (target) civ = target.h;
   }
   const quiet = T.noise < 1 || !!def.suppressed;
@@ -585,6 +657,11 @@ function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
   evSend({ a: 'shot', w: def.id, f: [r2(muzzle.x), r2(muzzle.y), r2(muzzle.z)], e: ends, p: silent ? net.pid : (mp && mp.shooter) || '', q: quiet ? 1 : 0 });
   let hit = false;
   for (const [e, dmg] of dmgMap) { hit = true; e.hurt(dmg, ctx); }
+  for (const [q, dmg] of pvpDmg) {
+    hit = true;
+    if (q === player) damagePlayer(Math.min(60, dmg));
+    else net.game('to', { a: 'hurt', d: Math.min(60, dmg) }, q.pid);
+  }
   if (civ) {
     mission.civHits++;
     notifyAll('Tir sur un civil ! −300 points', 'bad', 3000);
@@ -595,7 +672,8 @@ function resolveShot(def, ox, oy, oz, dirs, muzzle, silent) {
 
 function playerShoot() {
   const def = loadout.cur.def;
-  const ox = player.pos.x, oy = player.pos.y + player.eyeHeight, oz = player.pos.z;
+  const lo = leanOffset();
+  const ox = player.pos.x + lo.x, oy = player.pos.y + player.eyeHeight, oz = player.pos.z + lo.z;
   const aimPitch = player.pitch + player.recoil;
   const cp0 = Math.cos(aimPitch);
   const fx = -Math.sin(player.yaw) * cp0, fy = Math.sin(aimPitch), fz = -Math.cos(player.yaw) * cp0;
@@ -646,6 +724,7 @@ function toggleDoor(d, who) {
 }
 
 function doInteract() {
+  if (player.trav?.kind === 'cable') { leaveCable(); return; }
   if (!current || player.trav) return;
   player.char.flash('interact', 0.5);
   const guest = mp && !mp.host;
@@ -770,8 +849,15 @@ function policeWave() {
   }
   notifyAll('La POLICE donne l’assaut !', 'bad', 4500, 'radio');
 }
-function heistProp(p, tell) {
+function heistProp(p, tell, who) {
   const m = mission;
+  if (m.def.pvp) {
+    if (teamOf(who) !== 'crim') { tell('Seuls les criminels prennent l’argent.'); return; }
+    hideProp(p);
+    m.loot += p.kind === 'cash' ? 30000 : 15000;
+    notifyAll('Butin : ' + m.loot.toLocaleString('fr-CA') + ' $', 'bad', 2500, 'radio');
+    return;
+  }
   if (p.kind === 'cash' || p.kind === 'till') {
     hideProp(p);
     m.loot += p.kind === 'cash' ? 30000 : 15000;
@@ -832,7 +918,7 @@ function doShout() {
 function usProp(p, who) {
   if (p.used) return false;
   if (['cash', 'till', 'cams', 'phone', 'mega'].includes(p.kind)) {
-    heistProp(p, text => (who === player ? ui.notify(text, '', 2500) : net.game('to', { a: 'notify', text }, who.pid)));
+    heistProp(p, text => (who === player ? ui.notify(text, '', 2500) : net.game('to', { a: 'notify', text }, who.pid)), who);
     return true;
   }
   hideProp(p);
@@ -870,6 +956,7 @@ controls.onPress = a => {
   if (a === 'interact') doInteract();
   else if (a === 'radio') doRadio();
   else if (a === 'shout') doShout();
+  else if (a === 'light') { torch.visible = !torch.visible; audio.click(); }
   else if (a === 'view') player.thirdPerson = !player.thirdPerson;
   else if (a === 'jump') player.jumpReq = true;
   else if (a === 'pause') pause();
@@ -909,13 +996,29 @@ function randomEvent(type) {
 }
 
 // --- boucle -----------------------------------------------------------------------
+function leanOffset() {
+  const rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
+  let d = leanK * 0.55;
+  if (d) {
+    const x = player.pos.x, y = player.pos.y + player.eyeHeight, z = player.pos.z;
+    d *= Math.max(0, world.firstHit(x, y, z, x + rx * d * 1.3, y, z + rz * d * 1.3) - 0.1);
+  }
+  return { x: rx * d, z: rz * d };
+}
 function updateCamera(dt) {
+  const want = player.dead ? 0 : (controls.isDown('leanr') ? 1 : 0) - (controls.isDown('leanl') ? 1 : 0);
+  leanK += (want - leanK) * Math.min(1, dt * 10);
+  if (Math.abs(leanK) < 0.01 && !want) leanK = 0;
+  heliTick(dt);
   const eye = player.eyeHeight;
   if (!player.thirdPerson) {
     const bob = Math.sin(player.bobPhase) * 0.02 * Math.min(player.speed / 4.6, 1);
     camera.rotation.order = 'YXZ';
     camera.position.set(player.pos.x, player.pos.y + eye + bob, player.pos.z);
     camera.rotation.set(Math.min(1.5, player.pitch + (player.recoil || 0)), player.yaw, 0);
+    const l = leanOffset();
+    camera.position.x += l.x; camera.position.z += l.z;
+    camera.rotation.z = -leanK * 0.16;
   } else {
     const hx = player.pos.x, hy = player.pos.y + eye, hz = player.pos.z;
     const cp = Math.cos(player.pitch);
@@ -1124,10 +1227,10 @@ function mpTick(dt) {
       const acc = (mp.stepAcc.get(r.pid) || 0) + r.speed * dt;
       if (r.speed > 3.5 && acc > 1.7) { ctx.alert(r.pos, 7 * TAC().step); mp.stepAcc.set(r.pid, 0); } else mp.stepAcc.set(r.pid, acc);
     }
-    const ev = mission.update(dt, playersList(), world);
+    const ev = mission.update(dt, playersList(), world, teamOf);
     if (ev) gameEvent(ev);
-    if (!mission.def.heist) commsTick();
-    if (!mission.over && playersList().every(p => p.dead)) mission.fail("Toute l'équipe est hors combat.");
+    if (!mission.def.heist && !mission.def.pvp) commsTick();
+    if (!mission.def.pvp && !mission.over && playersList().every(p => p.dead)) mission.fail("Toute l'équipe est hors combat.");
   } else {
     mission.elapsed += dt;
     const lost = performance.now() - mp.lastSnap > 6000;
@@ -1182,12 +1285,13 @@ function frame(tms) {
     if (mission.over) endMission();
     if (state === 'playing' || state === 'paused') {
       current = live && !player.dead && !player.trav ? findInteractable() : null;
-      ui.setPrompt(current ? `[${controls.label(controls.bind.interact)}] ${current.text}` : '');
+      if (player.trav?.kind === 'cable') ui.setPrompt('Suspendu : avancer / reculer = monter / descendre · Interagir = entrer');
+      else ui.setPrompt(current ? `[${controls.label(controls.bind.interact)}] ${current.text}` : '');
       updateCamera(dt);
       updateViewmodel(dt);
       uiAcc += dt; mmAcc += dt; hudAcc += dt;
       if (uiAcc > 0.25) { uiAcc = 0; ui.setTimer(mission.remaining); ui.setObjectives(mission.objectives()); if (mp) refreshTeam(); }
-      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked ? enemies.map(e => ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()] : []); }
+      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked ? enemies.map(e => ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()].filter(m => !mission.def.pvp || teamOf(m) === teamOf(player)) : []); }
       if (hudAcc > 0.2) { hudAcc = 0; ui.setWeapon(loadout); }
     }
   } else if (state === 'results' && player) {
@@ -1300,6 +1404,7 @@ function handleAction(a, d) {
       saveProfile(profile); armoryRefresh();
       break;
     }
+    case 'mp-team': net.send({ t: 'team', team: d.team }); break;
     case 'mp-vote': net.send({ t: 'vote', tactic: d.tactic }); break;
     case 'launch': case 'replay': launch(); break;
     case 'resume': resume(); break;

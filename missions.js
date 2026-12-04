@@ -371,3 +371,29 @@ export class MissionRun {
     };
   }
 }
+
+// --- missions de la tour ----------------------------------------------------------------
+const foe = (x, z, level, weapon, extra = {}) => ({ x, z, level, weapon, variant: (x + z | 0) % 3, ...extra });
+const towerFoes = [
+  foe(6, 15, 0, 'pistol'), foe(15, 10, 0, 'smg', { route: [[3, 10, 0], [25, 10, 0]] }), foe(16, 6, 0, 'pistol', { min: 'normal' }),
+  foe(8, 15, 1, 'smg'), foe(20, 10, 1, 'pistol', { route: [[3, 10, 1], [25, 10, 1]] }), foe(6, 6, 1, 'shotgun', { min: 'normal' }), foe(18, 15, 1, 'rifle', { min: 'hard' }),
+  foe(8, 17, 2, 'rifle'), foe(16, 10, 2, 'smg', { route: [[3, 10, 2], [25, 10, 2]] }),
+  foe(3, 6, 2, 'rifle', { leader: true, hpMul: 1.8 })
+];
+const towerBase = {
+  map: 'tower', enemies: towerFoes, leaderRoom: 'au dernier étage, dans le bureau de direction',
+  reinforce: [foe(12, 23, 0, 'smg'), foe(16, 23, 0, 'pistol'), foe(32, 10, 0, 'rifle', { min: 'normal' })]
+};
+MISSIONS.push({
+  ...towerBase, id: 'tower', heli: true, title: 'TOUR — Assaut héliporté', place: 'Tour de bureaux, 3 étages',
+  intro: 'Un groupe armé tient une tour de trois étages. L’hélicoptère vous dépose sur le toit : descendez étage par étage.',
+  briefing: ['Dépose sur le toit en hélicoptère.', 'Entrez par la trappe, ou suspendez-vous au câble de la façade est (avancer / reculer : monter / descendre, Interagir : entrer).', 'Les escaliers sont à l’est.', 'Escortez les civils jusqu’à la zone sûre au sol.'],
+  hostages: [{ name: 'Yanis', x: 15, z: 4, level: 2, variant: 0 }, { name: 'Claire', x: 25, z: 18, level: 2, variant: 1 }, { name: 'Omar', x: 3, z: 3, level: 1, variant: 2 }, { name: 'Mia', x: 14, z: 18, level: 1, variant: 3 }, { name: 'Luc', x: 24, z: 15, level: 0, variant: 0 }],
+  talk: ['{name}, ici le Commandant Vasseur. Une tour de trois étages, cinq civils. Vous arrivez par les airs.', 'Leur chef est {leaderRoom}. Neutralisez-le puis menottez-le.']
+}, {
+  ...towerBase, id: 'vip', title: 'TOUR — Extraction du témoin', place: 'Tour de bureaux, entrée au sol',
+  intro: 'Un témoin protégé est retenu tout en haut de la tour. Montez le chercher et ramenez-le vivant.',
+  briefing: ['Entrez par la grande porte au sud.', 'Montez par les escaliers à l’est.', 'Ramenez le témoin à la zone sûre et arrêtez le chef.'],
+  hostages: [{ name: 'Le témoin', x: 24, z: 18, level: 2, variant: 2 }],
+  talk: ['{name}, un témoin est retenu au sommet de la tour. Montez, étage par étage.', 'Le chef est {leaderRoom}. Je le veux menotté.']
+});

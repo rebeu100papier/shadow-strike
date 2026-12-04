@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 
 export const MAX_PLAYERS = 5;
 const GRACE_MS = 45000;
-const MISSIONS = ['house', 'bank', 'warehouse', 'hotel', 'mall', 'heist'];
+const MISSIONS = ['house', 'bank', 'warehouse', 'hotel', 'mall', 'heist', 'tower', 'vip', 'pvp'];
 const DIFFS = ['easy', 'normal', 'hard'];
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -109,6 +109,7 @@ export class Lobby {
       case 'ready': return this.ready(P, msg);
       case 'config': return this.config(P, msg);
       case 'vote': return this.vote(P, msg);
+      case 'team': { const r = this.rooms.get(P.room); if (r && r.state === 'lobby' && (msg.team === 'cop' || msg.team === 'crim')) { P.team = msg.team; this.broadcastRoom(r); } return; }
       case 'kick': return this.kick(P, msg);
       case 'start': return this.start(P);
       case 'chat': return this.chat(P, msg);
@@ -151,7 +152,7 @@ export class Lobby {
     const prof = this.profiles[P.token] || {};
     return {
       pid: P.pid, name: P.name, level: levelFromXp(prof.xp || 0), platform: P.platform,
-      ready: P.ready, connected: !!P.conn, leader: room.leader === P.token, look: prof.look || DEFAULT_LOOK, vote: P.vote || null
+      ready: P.ready, connected: !!P.conn, leader: room.leader === P.token, look: prof.look || DEFAULT_LOOK, team: P.team || null, vote: P.vote || null
     };
   }
   pidOfLeader(room) { return pidOf(room.leader); }
@@ -294,6 +295,11 @@ export class Lobby {
     if (!room || room.state !== 'lobby') return;
     const notReady = [...room.members.values()].filter(m => m.token !== room.leader && (!m.ready || !m.conn));
     if (notReady.length) return this.sendTo(P, { t: 'error', code: 'notready', msg: `En attente de : ${notReady.map(m => m.name).join(', ')}` });
+    if (room.mission === 'pvp') {
+      const list = [...room.members.values()];
+      list.forEach((m, i) => { m.team ||= i % 2 ? 'crim' : 'cop'; });
+      if (!list.some(m => m.team === 'cop') || !list.some(m => m.team === 'crim')) return this.sendTo(P, { t: 'error', code: 'teams', msg: 'Il faut au moins un policier et un criminel.' });
+    }
     room.state = 'playing';
     room.runId++;
     room.startedAt = Date.now();
