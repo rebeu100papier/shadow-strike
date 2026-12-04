@@ -4,6 +4,7 @@ const DEFAULT_POS = {
   jump: { x: 0.95, y: 0.87 }, crouch: { x: 0.86, y: 0.9 }, interact: { x: 0.76, y: 0.62 }, kick: { x: 0.84, y: 0.48 },
   weapon: { x: 0.68, y: 0.9 }, run: { x: 0.23, y: 0.58 }, shout: { x: 0.12, y: 0.47 }, radio: { x: 0.05, y: 0.52 },
   leanl: { x: 0.64, y: 0.36 }, leanr: { x: 0.72, y: 0.36 }, light: { x: 0.33, y: 0.06 },
+  flash: { x: 0.64, y: 0.23 }, drone: { x: 0.72, y: 0.23 },
   view: { x: 0.43, y: 0.06 }, pause: { x: 0.57, y: 0.06 }
 };
 const BUTTONS = [
@@ -14,6 +15,8 @@ const BUTTONS = [
   { id: 'radio', label: 'RADIO', title: 'Radio' },
   { id: 'shout', label: 'CRIER', title: 'Sommation' },
   { id: 'view', label: 'VUE', title: 'Vue' },
+  { id: 'flash', label: 'FLASH', title: 'Grenade éblouissante' },
+  { id: 'drone', label: 'DRONE', title: 'Drone' },
   { id: 'leanl', label: '◀ PENCHE', title: 'Se pencher à gauche' },
   { id: 'leanr', label: 'PENCHE ▶', title: 'Se pencher à droite' },
   { id: 'light', label: 'LAMPE', title: 'Lampe torche' },
@@ -135,10 +138,14 @@ export class MobileControls {
         else if (b.id === 'aim') { m.aim = !m.aim; el.classList.toggle('active', m.aim); }
         else if (b.id === 'fire') { m.fire = true; el.classList.add('active'); el.setPointerCapture(e.pointerId); }
         else if (b.id === 'leanl' || b.id === 'leanr') { m[b.id] = !m[b.id]; el.classList.toggle('active', m[b.id]); }
+        else if (b.id === 'jump') { m.jump = true; el.setPointerCapture(e.pointerId); this.controls.trigger('jump'); }
         else if (b.id === 'weapon') this.controls.trigger('nextweapon');
         else this.controls.trigger(b.id);
       });
       const stopFire = e => { if (!this.editing && b.id === 'fire') { this.controls.mobile.fire = false; el.classList.remove('active'); } };
+      const stopJump = () => { if (b.id === 'jump') this.controls.mobile.jump = false; };
+      el.addEventListener('pointerup', stopJump);
+      el.addEventListener('pointercancel', stopJump);
       el.addEventListener('pointerup', stopFire);
       el.addEventListener('pointercancel', stopFire);
       el.addEventListener('pointermove', e => { if (this.editing) this.moveDrag(e); });

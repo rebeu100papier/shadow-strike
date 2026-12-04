@@ -12,6 +12,8 @@ export const ACTIONS = [
   { id: 'leanl', label: 'Se pencher à gauche', def: 'KeyZ' },
   { id: 'leanr', label: 'Se pencher à droite', def: 'KeyX' },
   { id: 'light', label: 'Lampe torche', def: 'KeyL' },
+  { id: 'flash', label: 'Grenade éblouissante', def: 'KeyH' },
+  { id: 'drone', label: 'Drone', def: 'KeyJ' },
   { id: 'radio', label: 'Radio', def: 'KeyT' },
   { id: 'shout', label: 'Sommation / crier', def: 'KeyG' },
   { id: 'view', label: 'Vue 1re / 3e personne', def: 'KeyV' },
@@ -46,7 +48,7 @@ export class Controls {
     this.sensTouch = 1;
     this.skip = 0;
     this.aimScale = 1;   // réduit la sensibilité en visant
-    this.mobile = { joyX: 0, joyY: 0, run: false, autoRun: false, crouch: false, fire: false, aim: false, leanl: false, leanr: false };
+    this.mobile = { joyX: 0, joyY: 0, run: false, autoRun: false, crouch: false, fire: false, aim: false, jump: false, leanl: false, leanr: false };
     this.mouse = [false, false, false];
     this.onPress = () => {};
     this.onLockChange = () => {};
@@ -129,6 +131,7 @@ export class Controls {
     const k = this.down.has(this.bind[action]) || (ARROWS[action] && this.down.has(ARROWS[action]));
     if (action === 'run') return k || this.mobile.run || this.mobile.autoRun;
     if (action === 'crouch') return k || this.mobile.crouch;
+    if (action === 'jump') return k || this.mobile.jump;
     if (action === 'leanl' || action === 'leanr') return k || this.mobile[action];
     if (action === 'fire') return this.mouse[0] || this.mobile.fire;
     if (action === 'aim') return this.mouse[2] || this.mobile.aim;

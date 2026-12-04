@@ -1,0 +1,485 @@
+diff --git a/controls.js b/controls.js
+index e23dcb2..ae8c7d7 100644
+--- a/controls.js
++++ b/controls.js
+@@ -12,6 +12,8 @@ export const ACTIONS = [
+   { id: 'leanl', label: 'Se pencher à gauche', def: 'KeyZ' },
+   { id: 'leanr', label: 'Se pencher à droite', def: 'KeyX' },
+   { id: 'light', label: 'Lampe torche', def: 'KeyL' },
++  { id: 'flash', label: 'Grenade éblouissante', def: 'KeyH' },
++  { id: 'drone', label: 'Drone', def: 'KeyJ' },
+   { id: 'radio', label: 'Radio', def: 'KeyT' },
+   { id: 'shout', label: 'Sommation / crier', def: 'KeyG' },
+   { id: 'view', label: 'Vue 1re / 3e personne', def: 'KeyV' },
+@@ -46,7 +48,7 @@ export class Controls {
+     this.sensTouch = 1;
+     this.skip = 0;
+     this.aimScale = 1;   // réduit la sensibilité en visant
+-    this.mobile = { joyX: 0, joyY: 0, run: false, autoRun: false, crouch: false, fire: false, aim: false, leanl: false, leanr: false };
++    this.mobile = { joyX: 0, joyY: 0, run: false, autoRun: false, crouch: false, fire: false, aim: false, jump: false, leanl: false, leanr: false };
+     this.mouse = [false, false, false];
+     this.onPress = () => {};
+     this.onLockChange = () => {};
+@@ -129,6 +131,7 @@ export class Controls {
+     const k = this.down.has(this.bind[action]) || (ARROWS[action] && this.down.has(ARROWS[action]));
+     if (action === 'run') return k || this.mobile.run || this.mobile.autoRun;
+     if (action === 'crouch') return k || this.mobile.crouch;
++    if (action === 'jump') return k || this.mobile.jump;
+     if (action === 'leanl' || action === 'leanr') return k || this.mobile[action];
+     if (action === 'fire') return this.mouse[0] || this.mobile.fire;
+     if (action === 'aim') return this.mouse[2] || this.mobile.aim;
+diff --git a/gadgets.js b/gadgets.js
+new file mode 100644
+index 0000000..d6559bf
+--- /dev/null
++++ b/gadgets.js
+@@ -0,0 +1,116 @@
++// Grenades éblouissantes et drone d'observation.
++import * as THREE from 'three';
++import { worldRay } from './combat.js';
++
++export const FLASH_MAX = 2;
++
++export function createGadgets({ scene, camera, audio, notify }) {
++  const white = document.createElement('div');
++  white.style.cssText = 'position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:15';
++  const hud = document.createElement('div');
++  hud.style.cssText = 'position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:16;pointer-events:none;color:#8fd8ff;font:700 13px sans-serif;text-shadow:0 1px 3px #000;display:none';
++  document.body.append(white, hud);
++  const ballGeo = new THREE.BoxGeometry(0.09, 0.13, 0.09), ballMat = new THREE.MeshLambertMaterial({ color: 0x3a4a3a });
++  let balls = [], blind = 0;
++  const drone = { active: false, battery: 25, pos: new THREE.Vector3(), yaw: 0, pitch: 0, radius: 0.22, marked: new Set(), mesh: null };
++
++  function throwFlash(world, o, v, onBoom) {
++    const mesh = new THREE.Mesh(ballGeo, ballMat);
++    mesh.position.set(o[0], o[1], o[2]);
++    scene.add(mesh);
++    balls.push({ world, mesh, v: new THREE.Vector3(v[0], v[1], v[2]), t: 1.6, onBoom });
++  }
++  const sees = (world, a, b) => {
++    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.hypot(dx, dy, dz) || 0.01;
++    return worldRay(world, a.x, a.y, a.z, dx / d, dy / d, dz / d, d) >= d - 0.3;
++  };
++  function stepBall(b, dt) {
++    const p = b.mesh.position, w = b.world;
++    b.v.y -= 9.8 * dt;
++    for (const axis of ['x', 'z']) {
++      const n = p[axis] + b.v[axis] * dt;
++      const x = axis === 'x' ? n : p.x, z = axis === 'z' ? n : p.z;
++      if (w.colliders.some(c => c.active && x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ && p.y > c.minY && p.y < c.maxY)) b.v[axis] *= -0.4;
++      else p[axis] = n;
++    }
++    const floor = w.groundHeight(p.x, p.z, p.y) + 0.07;
++    p.y += b.v.y * dt;
++    if (p.y < floor) { p.y = floor; b.v.y *= -0.35; b.v.x *= 0.7; b.v.z *= 0.7; }
++    b.mesh.rotation.x += dt * 9;
++  }
++  function boom(b, player) {
++    const p = b.mesh.position;
++    const eye = { x: player.pos.x, y: player.pos.y + player.eyeHeight, z: player.pos.z };
++    const d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z);
++    audio.noise(0.5, { gain: Math.max(0.1, 0.8 - d * 0.04), freq: 3500 });
++    audio.tone(70, 0.4, { gain: 0.3, slideTo: 30 });
++    const at = { x: p.x, y: p.y + 0.3, z: p.z };
++    if (d < 9 && sees(b.world, eye, at)) {
++      const facing = (-(p.x - eye.x) * Math.sin(player.yaw) - (p.z - eye.z) * Math.cos(player.yaw)) / (d || 1);
++      blind = Math.max(blind, (facing > 0.3 ? 2.8 : 0.7) * (1 - d / 12));
++      audio.tone(3800, 1.8, { gain: 0.05 });
++    }
++    if (b.onBoom) b.onBoom(at, sees);
++  }
++
++  function toggleDrone(player) {
++    if (drone.active) { stop(); return; }
++    if (drone.battery < 5) { notify('Drone en recharge…'); return; }
++    drone.active = true; drone.marked.clear();
++    drone.pos.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
++    drone.yaw = player.yaw; drone.pitch = -0.15;
++    if (!drone.mesh) {
++      drone.mesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.34), new THREE.MeshLambertMaterial({ color: 0x15171b }));
++      scene.add(drone.mesh);
++    }
++    notify('Drone : avancer / regarder normalement, Saut = monter, Accroupi = descendre. Votre agent reste immobile !');
++  }
++  function stop() { drone.active = false; hud.style.display = 'none'; if (drone.mesh) drone.mesh.visible = false; }
++  function flyTick(dt, world, player, enemies, controls) {
++    if (player.dead) { stop(); return; }
++    drone.battery -= dt;
++    if (drone.battery <= 0) { drone.battery = 0; stop(); notify('Batterie du drone vide.'); return; }
++    const look = controls.consumeLook();
++    drone.yaw -= look.x;
++    drone.pitch = Math.max(-1.3, Math.min(1.3, drone.pitch - look.y));
++    const mv = controls.move(), sp = 3.5 * dt;
++    const fx = -Math.sin(drone.yaw), fz = -Math.cos(drone.yaw), rx = Math.cos(drone.yaw), rz = -Math.sin(drone.yaw);
++    // collisions à la hauteur du drone
++    const probe = { pos: drone.pos.clone(), radius: drone.radius };
++    probe.pos.y = drone.pos.y - 0.8;
++    world.move(probe, (fx * mv.y + rx * mv.x) * sp, (fz * mv.y + rz * mv.x) * sp);
++    drone.pos.x = probe.pos.x; drone.pos.z = probe.pos.z;
++    const up = (controls.isDown('jump') ? 1 : 0) - (controls.isDown('crouch') ? 1 : 0);
++    if (up) {
++      const y = drone.pos.y + up * 2 * dt;
++      const crossing = world.surfaces.some(s => s.h > 0.5 && drone.pos.x >= s.x0 && drone.pos.x <= s.x1 && drone.pos.z >= s.z0 && drone.pos.z <= s.z1 &&
++        (s.h - 0.3 - drone.pos.y) * (s.h - 0.3 - y) <= 0);
++      if (!crossing) drone.pos.y = Math.max(0.3, Math.min(8, y));
++    }
++    for (const e of enemies) {
++      const t = { x: e.pos.x, y: e.pos.y + 1.2, z: e.pos.z };
++      if (Math.hypot(t.x - drone.pos.x, t.z - drone.pos.z) < 11 && Math.abs(t.y - drone.pos.y) < 2.2 && sees(world, drone.pos, t)) drone.marked.add(e);
++    }
++    camera.rotation.order = 'YXZ';
++    camera.position.copy(drone.pos);
++    camera.rotation.set(drone.pitch, drone.yaw, 0);
++    hud.style.display = 'block';
++    hud.textContent = `DRONE · batterie ${Math.ceil(drone.battery)} s · suspects repérés : ${drone.marked.size}`;
++  }
++
++  function tick(dt, { playing, world, player, enemies, controls }) {
++    if (!playing || !world || !player) {
++      for (const b of balls) scene.remove(b.mesh);
++      balls = []; blind = 0; white.style.opacity = 0; stop();
++      return;
++    }
++    for (const b of balls) { b.t -= dt; stepBall(b, dt); if (b.t <= 0) { scene.remove(b.mesh); boom(b, player); } }
++    balls = balls.filter(b => b.t > 0);
++    blind = Math.max(0, blind - dt);
++    white.style.opacity = Math.min(1, blind);
++    if (drone.active) flyTick(dt, world, player, enemies, controls);
++    else drone.battery = Math.min(25, drone.battery + dt * 0.6);
++  }
++  const reset = () => { stop(); drone.battery = 25; drone.marked.clear(); };
++  return { tick, throwFlash, toggleDrone, drone, reset };
++}
+diff --git a/grand.js b/grand.js
+new file mode 100644
+index 0000000..85ab320
+--- /dev/null
++++ b/grand.js
+@@ -0,0 +1,123 @@
++// Agrandit les anciennes cartes : aile nord sur deux niveaux + étage au-dessus du bâtiment.
++import * as THREE from 'three';
++import { World } from './maps.js';
++
++const lam = c => new THREE.MeshLambertMaterial({ color: c });
++export const DEPTH = 14;   // profondeur de l'aile ajoutée (vers le nord, z négatif)
++
++// Supprime ou raccourcit tout ce qui dépasse la dalle de l'étage (anciens toits, murs hauts)
++function trim(w) {
++  for (const m of [...w.group.children]) {
++    if (!m.isMesh || m.geometry.type !== 'BoxGeometry') continue;
++    const h = m.geometry.parameters.height, lo = m.position.y - h / 2, hi = lo + h;
++    if (hi <= 2.85) continue;
++    if (lo >= 2.7) { w.group.remove(m); continue; }
++    m.scale.y = (2.8 - lo) / h;
++    m.position.y = (lo + 2.8) / 2;
++  }
++  w.colliders = w.colliders.filter(c => c.minY < 2.7);
++  for (const c of w.colliders) if (c.maxY > 2.85) c.maxY = 2.8;
++  w.surfaces = w.surfaces.filter(s => s.h < 2.7);
++}
++
++// Perce un passage de largeur `width` dans le mur z = 0 au niveau donné
++function cut(w, x, level, width = 1.8) {
++  const a = x - width / 2, b = x + width / 2, y0 = level * 3, y1 = y0 + 2.2;
++  for (const c of [...w.colliders]) {
++    if ((c.kind !== 'wall' && c.kind !== 'glass') || c.minZ > 0.11 || c.maxZ < -0.11 || c.maxZ - c.minZ > 0.3) continue;
++    if (c.maxX <= a || c.minX >= b || c.maxY <= y0 + 0.05 || c.minY >= y1) continue;
++    const mesh = w.group.children.find(m => m.isMesh && Math.abs(m.position.x - (c.minX + c.maxX) / 2) < 0.01 &&
++      Math.abs(m.position.z - (c.minZ + c.maxZ) / 2) < 0.01 && Math.abs(m.position.y - (c.minY + c.maxY) / 2) < 0.06);
++    if (mesh) w.group.remove(mesh);
++    w.colliders.splice(w.colliders.indexOf(c), 1);
++    for (const [s0, s1] of [[c.minX, a], [b, c.maxX]]) {
++      if (s1 - s0 > 0.05 && mesh) w.addBox(s0, s1, c.minY, c.maxY, c.minZ, c.maxZ, mesh.material, { kind: c.kind, draw: c.draw });
++    }
++  }
++}
++
++export function enlarge(build) {
++  return () => {
++    // les anciennes cordes menaient à l'ancien toit : on ne les construit pas
++    const add = World.prototype.addTraversal;
++    World.prototype.addTraversal = () => {};
++    let w;
++    try { w = build(); } finally { World.prototype.addTraversal = add; }
++    const two = w.levels === 2;
++    const f = w.footprint, W = f.x1, D = f.z1;
++    if (!two) trim(w);
++    else for (const m of [...w.group.children]) if (m.isMesh && m.geometry.type === 'BoxGeometry' && m.position.y - m.geometry.parameters.height / 2 >= 5.99) w.group.remove(m);
++    w.levels = 2; w.wallH = 3;
++    const M = { out: lam(0xb7ada0), inn: lam(0xe6e2d8), slab: lam(0x8d877c), roof: lam(0x4a4e55), stair: lam(0x77716a), wood: lam(0x7a5636),
++      glass: new THREE.MeshLambertMaterial({ color: 0x9fd4ff, transparent: true, opacity: 0.35 }) };
++    const slab = (x0, x1, z0, z1) => { w.addBox(x0, x1, 2.8, 3, z0, z1, M.slab, { collide: false }); w.surfaces.push({ x0, x1, z0, z1, h: 3 }); };
++    const N = -DEPTH;
++    // sol de l'aile
++    w.addBox(0, W, -0.25, 0.01, N, 0, lam(0x8a8780), { collide: false });
++    // dalle de l'aile, percée au-dessus de l'escalier (x 1..6, z N+1..N+3.6)
++    slab(-0.1, W + 0.1, N + 3.6, 0); slab(-0.1, 1, N - 0.1, N + 3.6); slab(6, W + 0.1, N - 0.1, N + 3.6); slab(1, 6, N - 0.1, N + 1);
++    if (!two) slab(-0.1, W + 0.1, 0, D + 0.1);
++    w.ramps.push({ x0: 1, x1: 6, z0: N + 1, z1: N + 3.6, h0: 0, h1: 3 });
++    for (let i = 0; i < 14; i++) w.addBox(1 + i * 5 / 14, 1 + (i + 1) * 5 / 14, 0, 3 * (i + 0.5) / 14, N + 1, N + 3.6, M.stair, { collide: false });
++    for (const z of [N + 0.9, N + 3.7]) w.addBox(1, 6, 0, 4, z - 0.08, z + 0.08, M.inn, { kind: 'wall', draw: true });
++    w.addBox(0.9, 1.1, 3, 4, N + 1, N + 3.6, M.inn, { kind: 'wall', draw: true });
++
++    const win = (from, to) => { const out = []; for (let c = from; c < to - 2; c += 6) out.push({ c, w: 1.6, type: 'window' }); return out; };
++    for (const l of [0, 1]) {
++      w.wall('x', N, 0, W, l, win(9, W), M.out, M.glass);
++      w.wall('z', 0, N, 0, l, [{ c: N + 8, w: 1.6, type: 'window' }], M.out, M.glass);
++      w.wall('z', W, N, 0, l, l ? [] : [{ c: N + 5.2, w: 1.3, type: 'door' }], M.out, M.glass);
++      // couloir (z N+4..N+6) et salles
++      const n = Math.max(3, Math.round(W / 9)), rw = W / n;
++      w.wall('x', N + 6, 0, W, l, Array.from({ length: n }, (_, i) => ({ c: rw * i + rw / 2, w: 1.3, type: 'door' })), M.inn);
++      for (let i = 1; i < n; i++) w.wall('z', rw * i, N + 6, 0, l, [], M.inn);
++      for (let i = 0; i < n; i++) {
++        const x0 = rw * i, x1 = x0 + rw;
++        w.rooms.push({ id: `aile${l}_${i}`, name: l ? 'Bureau' : 'Réserve', level: l, x0, x1, z0: N + 6, z1: 0, color: l ? 0x8a6a48 : 0x77716a });
++        w.addBox(x0 + 0.05, x1 - 0.05, l * 3, l * 3 + 0.03, N + 6, -0.05, lam(l ? 0x8a6a48 : 0x77716a), { collide: false, cast: false });
++        w.addBox(x0 + 0.5, x0 + 2.5, l * 3, l * 3 + 0.8, N + 9, N + 10, M.wood, { kind: 'furniture' });
++      }
++      w.rooms.push({ id: 'ailec' + l, name: 'Couloir', level: l, x0: 6.5, x1: W, z0: N, z1: N + 6, color: 0x6f6a62 });
++      w.addLight(W * 0.3, l * 3 + 2.5, N + 6.5, 2, 0xfff0d0, 22, 12); w.addLight(W * 0.7, l * 3 + 2.5, N + 6.5, 1, 0xfff0d0, 22, 12);
++    }
++    // passages entre l'ancien bâtiment et l'aile
++    cut(w, W * 0.3, 0); cut(w, W * 0.72, 0);
++    if (two) { cut(w, W * 0.3, 1); }
++    else {
++      // étage au-dessus de l'ancien bâtiment : couloir central et grandes salles
++      w.wall('x', D, 0, W, 1, win(4, W), M.out, M.glass);
++      w.wall('z', 0, 0, D, 1, win(4, D), M.out, M.glass);
++      w.wall('z', W, 0, D, 1, win(4, D), M.out, M.glass);
++      const mid = D / 2, n = 3, rw = W / n;
++      w.wall('x', 0, 0, W, 1, [{ c: W * 0.3, w: 1.8, type: 'opening' }, { c: W * 0.72, w: 1.8, type: 'opening' }], M.inn);
++      for (const [z, z0, z1] of [[mid - 1.2, 0, mid - 1.2], [mid + 1.2, mid + 1.2, D]]) {
++        w.wall('x', z, 0, W, 1, Array.from({ length: n }, (_, i) => ({ c: rw * i + rw / 2 + (i === 1 ? 1.5 : 0), w: 1.3, type: 'door' })), M.inn);
++        for (let i = 1; i < n; i++) w.wall('z', rw * i, z0, z1, 1, [], M.inn);
++        for (let i = 0; i < n; i++) {
++          w.rooms.push({ id: `et${z0}_${i}`, name: 'Bureau', level: 1, x0: rw * i, x1: rw * (i + 1), z0, z1, color: 0x7a8fa6 });
++          w.addBox(rw * i + 0.05, rw * (i + 1) - 0.05, 3, 3.03, z0 + 0.05, z1 - 0.05, lam(0x7a8fa6), { collide: false, cast: false });
++          w.addBox(rw * i + 1, rw * i + 3, 3, 3.8, (z0 + z1) / 2 - 0.5, (z0 + z1) / 2 + 0.5, M.wood, { kind: 'furniture' });
++        }
++        w.addLight(W / 2, 5.5, (z0 + z1) / 2, 2, 0xfff0d0, 24, 14);
++      }
++    }
++    // toit
++    w.addBox(-0.3, W + 0.3, 6, 6.25, N - 0.3, D + 0.3, M.roof, { collide: false });
++    w.roof = { y: 6, x0: -0.3, x1: W + 0.3, z0: N - 0.3, z1: D + 0.3 };
++    f.z0 = N;
++    w.bounds.minZ -= DEPTH; w.navBounds.z0 -= DEPTH;
++    w.minimap.z0 -= DEPTH; w.minimap.h += DEPTH;
++    return w;
++  };
++}
++
++// Occupants des nouvelles zones : suspects et un civil de plus par carte
++export function populate(def, W, D) {
++  const N = -DEPTH, e = (x, z, level, weapon, extra = {}) => ({ x, z, level, weapon, variant: (x | 0) % 3, ...extra });
++  def.enemies.push(
++    e(W * 0.5, N + 5, 0, 'pistol', { route: [[8, N + 5, 0], [W - 4, N + 5, 0]] }),
++    e(W * 0.5, N + 5, 1, 'smg', { route: [[8, N + 5, 1], [W - 4, N + 5, 1]] }),
++    e(W * 0.85, N + 11, 1, 'rifle', { min: 'normal' }));
++  if (def.map !== 'house') def.enemies.push(e(W * 0.5, D / 2, 1, 'pistol'));
++  def.hostages.push({ name: 'Alex', x: W * 0.62, z: N + 11, level: 1, variant: 1 });
++}
+diff --git a/main.js b/main.js
+index 3c70c26..b4bbc1a 100644
+--- a/main.js
++++ b/main.js
+@@ -9,6 +9,8 @@ import { UI } from './interface.js';
+ import { MAPS } from './maps.js';
+ import { decorate } from './decor.js';
+ import { createImmersion } from './immersion.js';
++import { createGadgets, FLASH_MAX } from './gadgets.js';
++import { enlarge, populate } from './grand.js';
+ import { buildTower, makeHeli } from './tower.js';
+ import { PVP, PvpRun, setupPvp, pvpSpawn } from './pvp.js';
+ import { Player } from './player.js';
+@@ -24,6 +26,12 @@ import { HEIST, HeistRun, setupHeist } from './heist.js';
+ if (!MISSIONS.includes(HEIST)) MISSIONS.push(HEIST);
+ MISSIONS.push(PVP);
+ MAPS.tower = buildTower;
++// anciennes cartes agrandies (le braquage et police contre criminels profitent de la banque agrandie)
++const SIZES = { house: [20, 18], bank: [30, 20], warehouse: [36, 24], hotel: [40, 26], mall: [50, 30] };
++for (const [id, [W, D]] of Object.entries(SIZES)) {
++  MAPS[id] = enlarge(MAPS[id]);
++  for (const def of MISSIONS) if (def.map === id && !def.heist && !def.pvp) populate(def, W, D);
++}
+ 
+ const $ = id => document.getElementById(id);
+ const settings = loadSettings();
+@@ -116,6 +124,8 @@ const vms = {};
+ const vmRoot = new THREE.Group();
+ camera.add(vmRoot);
+ const immersion = createImmersion({ audio, camera, scene, vmRoot });
++const gadgets = createGadgets({ scene, camera, audio, notify: t => ui.notify(t, '', 3500) });
++let flashes = FLASH_MAX;
+ 
+ const DIFF = () => DIFFICULTIES[selDiff];
+ const TAC = () => TACTICS[mission ? mission.tactic : selTactic];
+@@ -262,6 +272,7 @@ async function launch(info = null) {
+   player.recoil = 0; player.heat = 0;
+   power.off = false; power.t = 0;
+   equip();
++  flashes = FLASH_MAX; gadgets.reset();
+   ui.setHealth(100);
+   refreshTeam();
+   ui.setRescued(0, mission.total);
+@@ -735,6 +746,7 @@ function doInteract() {
+     else if (!toggleDoor(current.obj, player)) ui.notify('Passage bloqué.', 'bad', 1500);
+   } else if (current.type === 'supply') {
+     loadout.refill();
++    flashes = FLASH_MAX;
+     player.health = Math.min(100, player.health + 50);
+     ui.setHealth(player.health);
+     ui.setWeapon(loadout);
+@@ -777,6 +789,29 @@ function kickDoor(d) {
+   for (const h of hostages) if (Math.hypot(h.pos.x - d.cx, h.pos.z - d.cz) < 7) h.startle(ctx);
+   return true;
+ }
++// --- grenade éblouissante ---
++function flashFx(o, v, host) {
++  gadgets.throwFlash(world, o, v, host ? (at, sees) => {
++    for (const e of enemies) {
++      if (!e.active || Math.hypot(e.pos.x - at.x, e.pos.z - at.z) > 7 || Math.abs(e.pos.y + 1 - at.y) > 2.5) continue;
++      if (sees(world, at, { x: e.pos.x, y: e.pos.y + 1.4, z: e.pos.z })) { e.stunT = 4.5; e.shoutCd = 0; }
++    }
++    ctx.alert(at, 18);
++  } : null);
++}
++function doFlash() {
++  if (player.trav) return;
++  if (flashes <= 0) { ui.notify('Plus de grenades (recharge au caisson de matériel).', '', 2500); return; }
++  flashes--;
++  const cp = Math.cos(player.pitch), dx = -Math.sin(player.yaw) * cp, dz = -Math.cos(player.yaw) * cp, dy = Math.sin(player.pitch);
++  const o = [player.pos.x + dx * 0.3, player.pos.y + player.eyeHeight - 0.1, player.pos.z + dz * 0.3].map(r2);
++  const v = [dx * 8, dy * 8 + 2.5, dz * 8].map(r2);
++  ui.notify(`Grenade éblouissante lancée (${flashes} restante${flashes > 1 ? 's' : ''}).`, 'ok', 2000);
++  if (mp && !mp.host) { net.game('req', { a: 'flash', o, v }); return; }
++  flashFx(o, v, true);
++  evSend({ a: 'flash', o, v });
++}
++
+ function doKick() {
+   if (player.trav || player.dead) return;
+   player.char.flash('kick', 0.5);
+@@ -955,6 +990,9 @@ function doRadio() {
+ controls.onPress = a => {
+   if (state !== 'playing') return;
+   if (player.dead && a !== 'pause' && a !== 'view') return;
++  if (a === 'drone') { if (!player.trav) gadgets.toggleDrone(player); return; }
++  if (gadgets.drone.active && a !== 'pause') return;
++  if (a === 'flash') { doFlash(); return; }
+   if (a === 'interact') doInteract();
+   else if (a === 'radio') doRadio();
+   else if (a === 'shout') doShout();
+@@ -1103,6 +1141,16 @@ function handleState(from, d) {
+ function handleReq(from, d) {
+   const r = mp.remotes.get(from);
+   if (!r || !r.fresh || !d || !mission || mission.over) return;
++  if (d.a === 'flash') {
++    const ok = Array.isArray(d.o) && Array.isArray(d.v) && d.o.length === 3 && d.v.length === 3 && !r.dead && performance.now() - (r.flashT || 0) > 800;
++    if (!ok) return;
++    const o = d.o.map(n => num(n)), v = d.v.map(n => Math.max(-12, Math.min(12, num(n))));
++    if (Math.hypot(o[0] - r.pos.x, o[2] - r.pos.z) > 2) return;
++    r.flashT = performance.now();
++    flashFx(o, v, true);
++    evSend({ a: 'flash', o, v });
++    return;
++  }
+   if (d.a === 'shout') { if (!r.dead && performance.now() - (r.shoutT || 0) > 1400) { r.shoutT = performance.now(); resolveShout(r); } return; }
+   const rp = r.pos;
+   switch (d.a) {
+@@ -1195,6 +1243,7 @@ function handleEv(d) {
+       }
+       break;
+     case 'flick': flicker = 1.4; break;
++    case 'flash': if (Array.isArray(d.o) && Array.isArray(d.v)) flashFx(d.o.map(n => num(n)), d.v.map(n => num(n)), false); break;
+     case 'power': power.off = !!d.off; ui.notify(d.off ? 'Le courant est coupé.' : 'Le courant est rétabli.', '', 2500); break;
+     case 'end': if (d.r && mission) { mission.over = true; endMission(d.r); } break;
+     default: break;
+@@ -1258,7 +1307,7 @@ function frame(tms) {
+   if (state === 'playing' || (state === 'paused' && mp)) {
+     const live = state === 'playing';
+     const climbing = !!player.trav && player.trav.kind === 'climb';
+-    const canAct = live && !player.dead && !climbing;
++    const canAct = live && !player.dead && !climbing && !gadgets.drone.active;
+     player.invuln = Math.max(0, (player.invuln || 0) - dt);
+     player.recoil = (player.recoil || 0) * Math.exp(-dt * 7);
+     player.heat = Math.max(0, (player.heat || 0) - dt * 1.6);
+@@ -1270,7 +1319,7 @@ function frame(tms) {
+     fireAnim = Math.max(0, fireAnim - dt);
+     player.char.setPose(player.dead ? 'cower' : climbing ? 'handsup' : player.aiming || fireAnim > 0 ? 'aim' : 'ready');
+ 
+-    player.update(dt, canAct ? controls : NOCTRL);
++    player.update(dt, canAct ? controls : gadgets.drone.active ? { ...NOCTRL } : NOCTRL);
+ 
+     const res = loadout.update(dt, canAct && controls.isDown('fire'));
+     if (res === 'fire') { playerShoot(); fireAnim = 0.6; ui.setWeapon(loadout); }
+@@ -1291,9 +1340,10 @@ function frame(tms) {
+       else ui.setPrompt(current ? `[${controls.label(controls.bind.interact)}] ${current.text}` : '');
+       updateCamera(dt);
+       updateViewmodel(dt);
++      if (gadgets.drone.active) for (const k in vms) vms[k].visible = false;
+       uiAcc += dt; mmAcc += dt; hudAcc += dt;
+       if (uiAcc > 0.25) { uiAcc = 0; ui.setTimer(mission.remaining); ui.setObjectives(mission.objectives()); if (mp) refreshTeam(); }
+-      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked ? enemies.map(e => ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()].filter(m => !mission.def.pvp || teamOf(m) === teamOf(player)) : []); }
++      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked || gadgets.drone.marked.size ? enemies.map(e => !mission.hacked && !gadgets.drone.marked.has(e) ? e : ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()].filter(m => !mission.def.pvp || teamOf(m) === teamOf(player)) : []); }
+       if (hudAcc > 0.2) { hudAcc = 0; ui.setWeapon(loadout); }
+     }
+   } else if (state === 'results' && player) {
+@@ -1327,6 +1377,8 @@ function frame(tms) {
+     const base = baseHemi() * (power.off ? 0.45 : 1);
+     hemi.intensity = flicker > 0 ? base * (Math.random() < 0.5 ? 0.3 : 1) : base;
+   } else if (power.off || hemi.intensity !== baseHemi()) hemi.intensity = baseHemi() * (power.off ? 0.45 : 1);
++  gadgets.tick(dt, { playing: state === 'playing', world, player, enemies, controls });
++  if (gadgets.drone.active) player.char.group.visible = true;
+   immersion.tick(dt, { playing: state === 'playing', world, player, mission, loadout });
+   renderer.render(scene, camera);
+ 
+diff --git a/mobile-controls.js b/mobile-controls.js
+index 64b3132..d9f1c10 100644
+--- a/mobile-controls.js
++++ b/mobile-controls.js
+@@ -4,6 +4,7 @@ const DEFAULT_POS = {
+   jump: { x: 0.95, y: 0.87 }, crouch: { x: 0.86, y: 0.9 }, interact: { x: 0.76, y: 0.62 }, kick: { x: 0.84, y: 0.48 },
+   weapon: { x: 0.68, y: 0.9 }, run: { x: 0.23, y: 0.58 }, shout: { x: 0.12, y: 0.47 }, radio: { x: 0.05, y: 0.52 },
+   leanl: { x: 0.64, y: 0.36 }, leanr: { x: 0.72, y: 0.36 }, light: { x: 0.33, y: 0.06 },
++  flash: { x: 0.64, y: 0.23 }, drone: { x: 0.72, y: 0.23 },
+   view: { x: 0.43, y: 0.06 }, pause: { x: 0.57, y: 0.06 }
+ };
+ const BUTTONS = [
+@@ -14,6 +15,8 @@ const BUTTONS = [
+   { id: 'radio', label: 'RADIO', title: 'Radio' },
+   { id: 'shout', label: 'CRIER', title: 'Sommation' },
+   { id: 'view', label: 'VUE', title: 'Vue' },
++  { id: 'flash', label: 'FLASH', title: 'Grenade éblouissante' },
++  { id: 'drone', label: 'DRONE', title: 'Drone' },
+   { id: 'leanl', label: '◀ PENCHE', title: 'Se pencher à gauche' },
+   { id: 'leanr', label: 'PENCHE ▶', title: 'Se pencher à droite' },
+   { id: 'light', label: 'LAMPE', title: 'Lampe torche' },
+@@ -135,10 +138,14 @@ export class MobileControls {
+         else if (b.id === 'aim') { m.aim = !m.aim; el.classList.toggle('active', m.aim); }
+         else if (b.id === 'fire') { m.fire = true; el.classList.add('active'); el.setPointerCapture(e.pointerId); }
+         else if (b.id === 'leanl' || b.id === 'leanr') { m[b.id] = !m[b.id]; el.classList.toggle('active', m[b.id]); }
++        else if (b.id === 'jump') { m.jump = true; el.setPointerCapture(e.pointerId); this.controls.trigger('jump'); }
+         else if (b.id === 'weapon') this.controls.trigger('nextweapon');
+         else this.controls.trigger(b.id);
+       });
+       const stopFire = e => { if (!this.editing && b.id === 'fire') { this.controls.mobile.fire = false; el.classList.remove('active'); } };
++      const stopJump = () => { if (b.id === 'jump') this.controls.mobile.jump = false; };
++      el.addEventListener('pointerup', stopJump);
++      el.addEventListener('pointercancel', stopJump);
+       el.addEventListener('pointerup', stopFire);
+       el.addEventListener('pointercancel', stopFire);
+       el.addEventListener('pointermove', e => { if (this.editing) this.moveDrag(e); });
+diff --git a/server.js b/server.js
+index 0d2f2ed..5616bd8 100644
+--- a/server.js
++++ b/server.js
+@@ -21,7 +21,7 @@ const TYPES = {
+ const PUBLIC_FILES = new Set([
+   'index.html', 'style.css', 'main.js', 'player.js', 'controls.js', 'mobile-controls.js', 'multiplayer.js', 'missions.js', 'maps.js',
+   'npc.js', 'hostage.js', 'enemy.js', 'nav.js', 'combat.js', 'weapons.js', 'inventory.js', 'effects.js', 'character.js',
+-  'audio.js', 'interface.js', 'database.js', 'puppets.js', 'heist.js', 'tower.js', 'pvp.js', 'immersion.js', 'decor.js', 'vendor/three.module.js'
++  'audio.js', 'interface.js', 'database.js', 'puppets.js', 'heist.js', 'tower.js', 'pvp.js', 'immersion.js', 'gadgets.js', 'grand.js', 'decor.js', 'vendor/three.module.js'
+ ]);
+ 
+ const lobby = new Lobby(path.join(root, 'data', 'profiles.json'));

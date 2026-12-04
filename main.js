@@ -9,6 +9,8 @@ import { UI } from './interface.js';
 import { MAPS } from './maps.js';
 import { decorate } from './decor.js';
 import { createImmersion } from './immersion.js';
+import { createGadgets, FLASH_MAX } from './gadgets.js';
+import { enlarge, populate } from './grand.js';
 import { buildTower, makeHeli } from './tower.js';
 import { PVP, PvpRun, setupPvp, pvpSpawn } from './pvp.js';
 import { Player } from './player.js';
@@ -24,6 +26,12 @@ import { HEIST, HeistRun, setupHeist } from './heist.js';
 if (!MISSIONS.includes(HEIST)) MISSIONS.push(HEIST);
 MISSIONS.push(PVP);
 MAPS.tower = buildTower;
+// anciennes cartes agrandies (le braquage et police contre criminels profitent de la banque agrandie)
+const SIZES = { house: [20, 18], bank: [30, 20], warehouse: [36, 24], hotel: [40, 26], mall: [50, 30] };
+for (const [id, [W, D]] of Object.entries(SIZES)) {
+  MAPS[id] = enlarge(MAPS[id]);
+  for (const def of MISSIONS) if (def.map === id && !def.heist && !def.pvp) populate(def, W, D);
+}
 
 const $ = id => document.getElementById(id);
 const settings = loadSettings();
@@ -116,6 +124,8 @@ const vms = {};
 const vmRoot = new THREE.Group();
 camera.add(vmRoot);
 const immersion = createImmersion({ audio, camera, scene, vmRoot });
+const gadgets = createGadgets({ scene, camera, audio, notify: t => ui.notify(t, '', 3500) });
+let flashes = FLASH_MAX;
 
 const DIFF = () => DIFFICULTIES[selDiff];
 const TAC = () => TACTICS[mission ? mission.tactic : selTactic];
@@ -262,6 +272,7 @@ async function launch(info = null) {
   player.recoil = 0; player.heat = 0;
   power.off = false; power.t = 0;
   equip();
+  flashes = FLASH_MAX; gadgets.reset();
   ui.setHealth(100);
   refreshTeam();
   ui.setRescued(0, mission.total);
@@ -735,6 +746,7 @@ function doInteract() {
     else if (!toggleDoor(current.obj, player)) ui.notify('Passage bloqué.', 'bad', 1500);
   } else if (current.type === 'supply') {
     loadout.refill();
+    flashes = FLASH_MAX;
     player.health = Math.min(100, player.health + 50);
     ui.setHealth(player.health);
     ui.setWeapon(loadout);
@@ -777,6 +789,29 @@ function kickDoor(d) {
   for (const h of hostages) if (Math.hypot(h.pos.x - d.cx, h.pos.z - d.cz) < 7) h.startle(ctx);
   return true;
 }
+// --- grenade éblouissante ---
+function flashFx(o, v, host) {
+  gadgets.throwFlash(world, o, v, host ? (at, sees) => {
+    for (const e of enemies) {
+      if (!e.active || Math.hypot(e.pos.x - at.x, e.pos.z - at.z) > 7 || Math.abs(e.pos.y + 1 - at.y) > 2.5) continue;
+      if (sees(world, at, { x: e.pos.x, y: e.pos.y + 1.4, z: e.pos.z })) { e.stunT = 4.5; e.shoutCd = 0; }
+    }
+    ctx.alert(at, 18);
+  } : null);
+}
+function doFlash() {
+  if (player.trav) return;
+  if (flashes <= 0) { ui.notify('Plus de grenades (recharge au caisson de matériel).', '', 2500); return; }
+  flashes--;
+  const cp = Math.cos(player.pitch), dx = -Math.sin(player.yaw) * cp, dz = -Math.cos(player.yaw) * cp, dy = Math.sin(player.pitch);
+  const o = [player.pos.x + dx * 0.3, player.pos.y + player.eyeHeight - 0.1, player.pos.z + dz * 0.3].map(r2);
+  const v = [dx * 8, dy * 8 + 2.5, dz * 8].map(r2);
+  ui.notify(`Grenade éblouissante lancée (${flashes} restante${flashes > 1 ? 's' : ''}).`, 'ok', 2000);
+  if (mp && !mp.host) { net.game('req', { a: 'flash', o, v }); return; }
+  flashFx(o, v, true);
+  evSend({ a: 'flash', o, v });
+}
+
 function doKick() {
   if (player.trav || player.dead) return;
   player.char.flash('kick', 0.5);
@@ -955,6 +990,9 @@ function doRadio() {
 controls.onPress = a => {
   if (state !== 'playing') return;
   if (player.dead && a !== 'pause' && a !== 'view') return;
+  if (a === 'drone') { if (!player.trav) gadgets.toggleDrone(player); return; }
+  if (gadgets.drone.active && a !== 'pause') return;
+  if (a === 'flash') { doFlash(); return; }
   if (a === 'interact') doInteract();
   else if (a === 'radio') doRadio();
   else if (a === 'shout') doShout();
@@ -1103,6 +1141,16 @@ function handleState(from, d) {
 function handleReq(from, d) {
   const r = mp.remotes.get(from);
   if (!r || !r.fresh || !d || !mission || mission.over) return;
+  if (d.a === 'flash') {
+    const ok = Array.isArray(d.o) && Array.isArray(d.v) && d.o.length === 3 && d.v.length === 3 && !r.dead && performance.now() - (r.flashT || 0) > 800;
+    if (!ok) return;
+    const o = d.o.map(n => num(n)), v = d.v.map(n => Math.max(-12, Math.min(12, num(n))));
+    if (Math.hypot(o[0] - r.pos.x, o[2] - r.pos.z) > 2) return;
+    r.flashT = performance.now();
+    flashFx(o, v, true);
+    evSend({ a: 'flash', o, v });
+    return;
+  }
   if (d.a === 'shout') { if (!r.dead && performance.now() - (r.shoutT || 0) > 1400) { r.shoutT = performance.now(); resolveShout(r); } return; }
   const rp = r.pos;
   switch (d.a) {
@@ -1195,6 +1243,7 @@ function handleEv(d) {
       }
       break;
     case 'flick': flicker = 1.4; break;
+    case 'flash': if (Array.isArray(d.o) && Array.isArray(d.v)) flashFx(d.o.map(n => num(n)), d.v.map(n => num(n)), false); break;
     case 'power': power.off = !!d.off; ui.notify(d.off ? 'Le courant est coupé.' : 'Le courant est rétabli.', '', 2500); break;
     case 'end': if (d.r && mission) { mission.over = true; endMission(d.r); } break;
     default: break;
@@ -1258,7 +1307,7 @@ function frame(tms) {
   if (state === 'playing' || (state === 'paused' && mp)) {
     const live = state === 'playing';
     const climbing = !!player.trav && player.trav.kind === 'climb';
-    const canAct = live && !player.dead && !climbing;
+    const canAct = live && !player.dead && !climbing && !gadgets.drone.active;
     player.invuln = Math.max(0, (player.invuln || 0) - dt);
     player.recoil = (player.recoil || 0) * Math.exp(-dt * 7);
     player.heat = Math.max(0, (player.heat || 0) - dt * 1.6);
@@ -1270,7 +1319,7 @@ function frame(tms) {
     fireAnim = Math.max(0, fireAnim - dt);
     player.char.setPose(player.dead ? 'cower' : climbing ? 'handsup' : player.aiming || fireAnim > 0 ? 'aim' : 'ready');
 
-    player.update(dt, canAct ? controls : NOCTRL);
+    player.update(dt, canAct ? controls : gadgets.drone.active ? { ...NOCTRL } : NOCTRL);
 
     const res = loadout.update(dt, canAct && controls.isDown('fire'));
     if (res === 'fire') { playerShoot(); fireAnim = 0.6; ui.setWeapon(loadout); }
@@ -1291,9 +1340,10 @@ function frame(tms) {
       else ui.setPrompt(current ? `[${controls.label(controls.bind.interact)}] ${current.text}` : '');
       updateCamera(dt);
       updateViewmodel(dt);
+      if (gadgets.drone.active) for (const k in vms) vms[k].visible = false;
       uiAcc += dt; mmAcc += dt; hudAcc += dt;
       if (uiAcc > 0.25) { uiAcc = 0; ui.setTimer(mission.remaining); ui.setObjectives(mission.objectives()); if (mp) refreshTeam(); }
-      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked ? enemies.map(e => ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()].filter(m => !mission.def.pvp || teamOf(m) === teamOf(player)) : []); }
+      if (mmAcc > 0.1) { mmAcc = 0; ui.drawMinimap(world, player, hostages, mission.hacked || gadgets.drone.marked.size ? enemies.map(e => !mission.hacked && !gadgets.drone.marked.has(e) ? e : ({ pos: e.pos, level: e.level, downed: e.downed, canSee: true, state: e.downed ? e.state : 'combat' })) : enemies, mp ? [...mp.remotes.values()].filter(m => !mission.def.pvp || teamOf(m) === teamOf(player)) : []); }
       if (hudAcc > 0.2) { hudAcc = 0; ui.setWeapon(loadout); }
     }
   } else if (state === 'results' && player) {
@@ -1327,6 +1377,8 @@ function frame(tms) {
     const base = baseHemi() * (power.off ? 0.45 : 1);
     hemi.intensity = flicker > 0 ? base * (Math.random() < 0.5 ? 0.3 : 1) : base;
   } else if (power.off || hemi.intensity !== baseHemi()) hemi.intensity = baseHemi() * (power.off ? 0.45 : 1);
+  gadgets.tick(dt, { playing: state === 'playing', world, player, enemies, controls });
+  if (gadgets.drone.active) player.char.group.visible = true;
   immersion.tick(dt, { playing: state === 'playing', world, player, mission, loadout });
   renderer.render(scene, camera);
 
