@@ -8,6 +8,7 @@ import { MobileControls } from './mobile-controls.js';
 import { UI } from './interface.js';
 import { MAPS } from './maps.js';
 import { decorate } from './decor.js';
+import { createImmersion } from './immersion.js';
 import { buildTower, makeHeli } from './tower.js';
 import { PVP, PvpRun, setupPvp, pvpSpawn } from './pvp.js';
 import { Player } from './player.js';
@@ -114,6 +115,7 @@ let aimK = 0, kick = 0, flashT = 0, fireAnim = 0, lastFov = 0;
 const vms = {};
 const vmRoot = new THREE.Group();
 camera.add(vmRoot);
+const immersion = createImmersion({ audio, camera, scene, vmRoot });
 
 const DIFF = () => DIFFICULTIES[selDiff];
 const TAC = () => TACTICS[mission ? mission.tactic : selTactic];
@@ -1325,6 +1327,7 @@ function frame(tms) {
     const base = baseHemi() * (power.off ? 0.45 : 1);
     hemi.intensity = flicker > 0 ? base * (Math.random() < 0.5 ? 0.3 : 1) : base;
   } else if (power.off || hemi.intensity !== baseHemi()) hemi.intensity = baseHemi() * (power.off ? 0.45 : 1);
+  immersion.tick(dt, { playing: state === 'playing', world, player, mission, loadout });
   renderer.render(scene, camera);
 
   accT += dt; accF++;

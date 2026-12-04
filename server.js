@@ -21,7 +21,7 @@ const TYPES = {
 const PUBLIC_FILES = new Set([
   'index.html', 'style.css', 'main.js', 'player.js', 'controls.js', 'mobile-controls.js', 'multiplayer.js', 'missions.js', 'maps.js',
   'npc.js', 'hostage.js', 'enemy.js', 'nav.js', 'combat.js', 'weapons.js', 'inventory.js', 'effects.js', 'character.js',
-  'audio.js', 'interface.js', 'database.js', 'puppets.js', 'heist.js', 'tower.js', 'pvp.js', 'decor.js', 'vendor/three.module.js'
+  'audio.js', 'interface.js', 'database.js', 'puppets.js', 'heist.js', 'tower.js', 'pvp.js', 'immersion.js', 'decor.js', 'vendor/three.module.js'
 ]);
 
 const lobby = new Lobby(path.join(root, 'data', 'profiles.json'));
